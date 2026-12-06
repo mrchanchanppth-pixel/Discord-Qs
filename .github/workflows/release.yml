@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag name (e.g. v1.0.0)'
+        description: 'Optional custom release tag (defaults to v + package.json version)'
         required: false
-        default: 'v1.0.0'
+        default: ''
         type: string
 
 permissions:
@@ -121,17 +121,22 @@ jobs:
             release-dist/Discord-Qs-Setup-x64.exe
             release-dist/discord-qs.exe
 
-      - name: Determine Release Tag & Sync Tag Reference
+      - name: Determine Release Tag from package.json & Sync Tag Reference
         id: release_meta
         shell: pwsh
         run: |
           if ("${{ github.ref }}".StartsWith("refs/tags/")) {
             $tag = "${{ github.ref_name }}"
+          } elseif (-not [string]::IsNullOrWhiteSpace("${{ inputs.release_tag }}")) {
+            $tag = "${{ inputs.release_tag }}".Trim()
+            git push origin "HEAD:refs/tags/$tag" --force
           } else {
-            $tag = "${{ inputs.release_tag }}"
-            if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v1.0.0" }
+            $pkg = Get-Content -Path "package.json" -Raw | ConvertFrom-Json
+            $ver = $pkg.version.Trim().TrimStart('v', 'V')
+            $tag = "v$ver"
             git push origin "HEAD:refs/tags/$tag" --force
           }
+          Write-Host "Publishing release tag: $tag"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Publish Public GitHub Release (.zip & .exe)

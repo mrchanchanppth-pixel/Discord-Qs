@@ -9,6 +9,7 @@ use tauri::{path::BaseDirectory, AppHandle, Emitter, Listener, Manager};
 mod ps5_gateway;
 mod rpc;
 mod runner;
+mod updater;
 
 // Global static instance of the Discord client
 static DISCORD_CLIENT: OnceCell<Mutex<Option<rpc::Client>>> = OnceCell::new();
@@ -473,7 +474,8 @@ pub fn run() {
             ps5_gateway::get_discord_token_status,
             ps5_gateway::start_ps5_spoof,
             ps5_gateway::stop_ps5_spoof,
-            ps5_gateway::get_ps5_spoof_status
+            ps5_gateway::get_ps5_spoof_status,
+            updater::check_for_app_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

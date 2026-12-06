@@ -256,6 +256,7 @@ pub async fn start_ps5_spoof(
     handle: AppHandle,
     app_id: String,
     game_name: String,
+    token: Option<String>,
 ) -> Result<Ps5SpoofStatus, String> {
     let clean_app_id = app_id.trim().to_string();
     let clean_game_name = game_name.trim().to_string();
@@ -267,13 +268,17 @@ pub async fn start_ps5_spoof(
         return Err("Please provide a non-empty game name.".to_string());
     }
 
-    let token = read_persisted_token(&handle)?;
-    if token.is_empty() {
+    let resolved_token = match token.map(|t| normalize_token(&t)).filter(|t| !t.is_empty()) {
+        Some(provided) => provided,
+        None => read_persisted_token(&handle)?,
+    };
+    if resolved_token.is_empty() {
         return Err(
             "No Discord User Token saved. Open Settings and save your Discord User Token first."
                 .to_string(),
         );
     }
+    let token = resolved_token;
 
     let started_at_ms = current_unix_ms();
 

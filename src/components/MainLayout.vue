@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { Pages, useGlobalState } from '@/composables/app-state';
+import { useUpdateChecker } from '@/composables/use-update-checker';
 import SettingsModal from './SettingsModal.vue';
+import UpdateModal from './UpdateModal.vue';
 
 const appState = useGlobalState();
 const { page, setPage, settings, isSettingsOpen, openSettings } = appState;
+const { updateInfo, openUpdateModal } = useUpdateChecker();
 </script>
 
 <template>
@@ -19,6 +22,19 @@ const { page, setPage, settings, isSettingsOpen, openSettings } = appState;
 
         <nav aria-label="Main navigation">
           <ul class="flex items-center gap-1">
+            <!-- Conditional Update Available Badge (Completely Hidden unless a newer GitHub Release exists) -->
+            <li v-if="updateInfo.update_available && updateInfo.latest_tag" class="mr-1">
+              <button
+                type="button"
+                :title="`View release notes for ${updateInfo.latest_tag}`"
+                class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/35 px-2.5 py-1 text-xs font-semibold transition-colors"
+                @click="openUpdateModal()"
+              >
+                <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>Update {{ updateInfo.latest_tag }}</span>
+              </button>
+            </li>
+
             <li>
               <button
                 type="button"
@@ -44,7 +60,6 @@ const { page, setPage, settings, isSettingsOpen, openSettings } = appState;
                 "
                 @click="setPage(Pages.PLAYSTATION)"
               >
-                <!-- PlayStation Gamepad / Console Controller Icon -->
                 <svg
                   class="h-4 w-4 shrink-0"
                   :class="
@@ -114,5 +129,6 @@ const { page, setPage, settings, isSettingsOpen, openSettings } = appState;
     </main>
 
     <SettingsModal />
+    <UpdateModal />
   </div>
 </template>

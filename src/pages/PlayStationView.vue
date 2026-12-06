@@ -317,8 +317,8 @@ async function handleToggleSpoof(game: Game | null) {
   try {
     if (isTauriEnvironment()) {
       const updated = await invoke<Ps5SpoofStatus>('start_ps5_spoof', {
-        app_id: game.id,
-        game_name: game.name,
+        appId: game.id,
+        gameName: game.name,
       });
       spoofStatus.value = updated;
       nowMs.value = Date.now();

@@ -55,3 +55,14 @@ export interface Ps5SpoofStatus {
   username: string | null;
   error: string | null;
 }
+
+export interface UpdateCheckInfo {
+  update_available: boolean;
+  current_version: string;
+  latest_tag: string | null;
+  latest_version: string | null;
+  release_name: string | null;
+  release_notes: string | null;
+  release_url: string;
+  published_at: string | null;
+}

@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "discord-qs"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "discord-sdk",
  "futures-util",

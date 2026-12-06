@@ -1,6 +1,6 @@
 [package]
 name = "discord-qs"
-version = "1.0.0"
+version = "1.0.1"
 description = "Discord Quest & PS5 Presence Manager"
 authors = ["mrchanchanppth-pixel"]
 repository = "https://github.com/mrchanchanppth-pixel/Discord-Qs"
