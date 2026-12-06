@@ -144,7 +144,7 @@ Compiled artifacts are output to `src-tauri/target/release/dc-quest.exe` and `sr
 
 ## Automated GitHub Releases
 
-Every push to `main`, any `v*` tag push (e.g., `git tag v1.0.3 && git push --tags`), or manual run of **Build & Release Windows (.exe + .zip + Auto-Updater)** executes [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `dc-quest.exe`, package `DC-Quest-win-x64.zip` and `DC-Quest-Setup-x64.exe`, generate the signed `latest.json` updater manifest, and publish them directly to the public [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page. Installed copies update silently from inside the app.
+Every push to `main`, any `v*` tag push (e.g., `git tag v1.0.4 && git push --tags`), or manual run of **Build & Release Windows (.exe + .zip + Auto-Updater)** executes [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `dc-quest.exe`, package `DC-Quest-win-x64.zip` and `DC-Quest-Setup-x64.exe`, generate the signed `latest.json` updater manifest, and publish them directly to the public [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page. Installed copies update silently from inside the app.
 
 ---
 

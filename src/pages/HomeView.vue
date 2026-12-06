@@ -645,7 +645,7 @@ provide<GameActionsProvider>(GameActionsKey, {
           >
             <span v-if="isLoadingGH" class="inline-flex items-center gap-1.5">
               <span class="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-pulse" />
-              Syncing Discord v10 database...
+              Syncing Discord v9 database...
             </span>
             <TimedNotification :is-ready="isReadyGH" :duration="1400" container-class="inline-flex items-center gap-1">
               <span class="text-emerald-600 dark:text-emerald-400 font-medium">✓</span> Online database synced

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="656" height="1256" viewBox="0 0 656 1256">
+  <defs>
+    <linearGradient id="sideBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10142d"/>
+      <stop offset="0.48" stop-color="#2b2259"/>
+      <stop offset="0.78" stop-color="#5b2c78"/>
+      <stop offset="1" stop-color="#a33f84"/>
+    </linearGradient>
+    <radialGradient id="sideGlow" cx="0.5" cy="0.28" r="0.55">
+      <stop offset="0" stop-color="#8ff4ff" stop-opacity="0.32"/>
+      <stop offset="0.55" stop-color="#7b6bff" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#7b6bff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8ff4ff"/>
+      <stop offset="0.5" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#fface0"/>
+    </linearGradient>
+    <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4ee4ff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#b7f6ff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ff9bcf" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="22" stdDeviation="28" flood-color="#07091a" flood-opacity="0.55"/>
+    </filter>
+    <clipPath id="cardClip">
+      <rect x="48" y="70" width="560" height="560" rx="112"/>
+    </clipPath>
+  </defs>
+
+  <rect width="656" height="1256" fill="url(#sideBg)"/>
+  <rect width="656" height="1256" fill="url(#sideGlow)"/>
+
+  <circle cx="328" cy="350" r="286" fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="2" stroke-dasharray="4 16"/>
+  <path d="M-80 1200 L720 240 L720 340 L20 1256 L-80 1256 Z" fill="#ffffff" opacity="0.04"/>
+  <path d="M-60 1010 L500 300 L580 300 L-60 1130 Z" fill="#ffffff" opacity="0.03"/>
+
+  <g fill="#ffffff">
+    <path d="M104 230 l7 22 22 7 -22 7 -7 22 -7 -22 -22 -7 22 -7z" opacity="0.8"/>
+    <path d="M554 188 l5 16 16 5 -16 5 -5 16 -5 -16 -16 -5 16 -5z" opacity="0.65"/>
+    <path d="M578 1020 l6 19 19 6 -19 6 -6 19 -6 -19 -19 -6 19 -6z" opacity="0.6"/>
+    <circle cx="486" cy="116" r="4" opacity="0.6"/>
+    <circle cx="124" cy="742" r="4" opacity="0.5"/>
+    <circle cx="540" cy="900" r="3" opacity="0.55"/>
+  </g>
+
+  <g filter="url(#cardShadow)">
+    <image href="icon-source.png" x="48" y="70" width="560" height="560" clip-path="url(#cardClip)" preserveAspectRatio="xMidYMid slice"/>
+  </g>
+  <rect x="48" y="70" width="560" height="560" rx="112" fill="none" stroke="#ffffff" stroke-width="5" opacity="0.45"/>
+
+  <text x="328" y="770" text-anchor="middle" font-family="Segoe UI Black, Segoe UI, Arial Black, sans-serif" font-size="86" font-weight="900" letter-spacing="5" fill="url(#titleGrad)">DC QUEST</text>
+  <rect x="170" y="804" width="316" height="4" rx="2" fill="url(#lineGrad)"/>
+  <text x="328" y="856" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="27" font-weight="600" letter-spacing="7" fill="#b9ecff">PLAYSTATION PRESENCE</text>
+
+  <g transform="translate(328 958)">
+    <rect x="-118" y="-28" width="236" height="56" rx="28" fill="#ffffff" opacity="0.1" stroke="#ffffff" stroke-opacity="0.24" stroke-width="2"/>
+    <text x="0" y="8" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" letter-spacing="3" fill="#ffffff">DC QUEST v1.0.4</text>
+  </g>
+
+  <g fill="#ffffff" opacity="0.85">
+    <path d="M328 1082 l7 22 22 7 -22 7 -7 22 -7 -22 -22 -7 22 -7z"/>
+    <path d="M272 1120 l4 13 13 4 -13 4 -4 13 -4 -13 -13 -4 13 -4z" opacity="0.6"/>
+    <path d="M384 1120 l4 13 13 4 -13 4 -4 13 -4 -13 -13 -4 13 -4z" opacity="0.6"/>
+  </g>
+
+  <text x="328" y="1212" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="500" letter-spacing="4" fill="#ffffff" opacity="0.55">PRESS NEXT TO CONTINUE</text>
+</svg>

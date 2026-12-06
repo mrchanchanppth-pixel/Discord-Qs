@@ -54,7 +54,6 @@ export interface Ps5SpoofStatus {
   app_id: string | null;
   game_name: string | null;
   started_at_ms: number | null;
-  cover_image_hash?: string | null;
   username: string | null;
   error: string | null;
 }

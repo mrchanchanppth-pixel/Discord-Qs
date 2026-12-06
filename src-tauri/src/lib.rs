@@ -425,13 +425,12 @@ fn connect_to_discord_rpc_3(handle: AppHandle, activity_json: String, action: St
 
 #[tauri::command(rename_all = "snake_case")]
 async fn fetch_gamelist_gh_mirror() -> Result<tauri::ipc::Response, String> {
-    let res =
-        tauri_plugin_http::reqwest::get("https://discord.com/api/v10/applications/detectable")
-            .await
-            .map_err(|e| format!("Failed to fetch Discord v10 detectable games: {}", e))?;
+    let res = tauri_plugin_http::reqwest::get("https://discord.com/api/v9/applications/detectable")
+        .await
+        .map_err(|e| format!("Failed to fetch Discord v9 detectable games: {}", e))?;
     if !res.status().is_success() {
         return Err(format!(
-            "Discord v10 endpoint returned HTTP {}",
+            "Discord v9 endpoint returned HTTP {}",
             res.status()
         ));
     }
@@ -444,7 +443,7 @@ async fn fetch_gamelist_gh_mirror() -> Result<tauri::ipc::Response, String> {
 
 #[tauri::command(rename_all = "snake_case")]
 async fn fetch_gamelist_from_discord() -> Result<tauri::ipc::Response, String> {
-    let res = tauri_plugin_http::reqwest::get("https://discord.com/api/applications/detectable")
+    let res = tauri_plugin_http::reqwest::get("https://discord.com/api/v9/applications/detectable")
         .await
         .map_err(|e| format!("Failed to fetch Discord detectable games: {}", e))?;
     if !res.status().is_success() {

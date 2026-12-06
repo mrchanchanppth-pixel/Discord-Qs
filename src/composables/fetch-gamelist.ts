@@ -19,7 +19,7 @@ function createFetchGameList() {
   }
 
   async function fetchGameListGHMirror() {
-    addLog('Fetching detectable game database from Discord v10 API...');
+    addLog('Fetching detectable game database from Discord v9 API...');
     const response = await invoke('fetch_gamelist_gh_mirror');
     return decodeIpcPayload(response);
   }
@@ -122,8 +122,8 @@ function createFetchGameList() {
     }
 
     if (errorGH.value) {
-      fetchError.value = 'Error fetching game list from Discord v10 endpoint.';
-      addLog('error', 'Error fetching game list from Discord v10 endpoint');
+      fetchError.value = 'Error fetching game list from Discord v9 endpoint.';
+      addLog('error', 'Error fetching game list from Discord v9 endpoint');
       await executeDiscord();
       if (errorDiscord.value) {
         fetchError.value = 'Error fetching game list from Discord.';
@@ -143,7 +143,7 @@ function createFetchGameList() {
 
     if (gameListGHMirror.value && isValidGameList(gameListGHMirror.value)) {
       gameDB.value = gameListGHMirror.value;
-      addLog('Using game list from Discord v10 API. ' + gameListGHMirror.value.length + ' entries.');
+      addLog('Using game list from Discord v9 API. ' + gameListGHMirror.value.length + ' entries.');
     } else if (gameListFromDiscord.value && isValidGameList(gameListFromDiscord.value)) {
       gameDB.value = gameListFromDiscord.value;
       addLog('Using game list from Discord. ' + gameListFromDiscord.value.length + ' entries.');

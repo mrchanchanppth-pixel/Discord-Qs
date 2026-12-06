@@ -83,7 +83,7 @@ jobs:
         run: |
           $tempFile = "src/assets/gamelist.fresh.json"
           try {
-            Invoke-WebRequest -Uri "https://discord.com/api/v10/applications/detectable" -OutFile $tempFile -TimeoutSec 30 -UseBasicParsing
+            Invoke-WebRequest -Uri "https://discord.com/api/v9/applications/detectable" -OutFile $tempFile -TimeoutSec 30 -UseBasicParsing
             if ((Test-Path $tempFile) -and ((Get-Item $tempFile).Length -gt 10240)) {
               Move-Item -Path $tempFile -Destination "src/assets/gamelist.json" -Force
               Write-Host "Updated src/assets/gamelist.json from Discord API."

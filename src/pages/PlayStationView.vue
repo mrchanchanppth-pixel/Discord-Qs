@@ -126,6 +126,139 @@ const selectedGame = computed(() => {
   return ps5Games.value.find((g) => g.uid === selectedGameUid.value) || null;
 });
 
+const GAME_TITLE_ALIASES: Record<string, string> = {
+  'gta vi': 'grand theft auto vi',
+  'gta 6': 'grand theft auto vi',
+  'grand theft auto 6': 'grand theft auto vi',
+  'gta v': 'grand theft auto v',
+  'gta 5': 'grand theft auto v',
+  'grand theft auto 5': 'grand theft auto v',
+};
+
+function normalizeGameTitle(name: string): string {
+  const key = name
+    .normalize('NFKD')
+    .replace(/[\u2122\u00AE\u00A9]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  return GAME_TITLE_ALIASES[key] ?? key;
+}
+
+function findOfficialGame(entry: Pick<Game, 'id' | 'name'>): Game | undefined {
+  if (gameDB.value.length === 0) return undefined;
+
+  const byId = gameDB.value.find((candidate) => candidate.id === entry.id);
+  if (byId) return byId;
+
+  const titleKey = normalizeGameTitle(entry.name);
+  if (!titleKey) return undefined;
+
+  const candidates = gameDB.value.filter((candidate) =>
+    [candidate.name, ...(candidate.aliases ?? [])]
+      .map(normalizeGameTitle)
+      .includes(titleKey)
+  );
+  if (candidates.length === 0) return undefined;
+
+  return [...candidates].sort((a, b) => {
+    const psDiff = Number(hasPlayStationSku(b)) - Number(hasPlayStationSku(a));
+    if (psDiff !== 0) return psDiff;
+    const aExact = normalizeGameTitle(a.name) === titleKey ? 0 : 1;
+    const bExact = normalizeGameTitle(b.name) === titleKey ? 0 : 1;
+    return aExact - bExact;
+  })[0];
+}
+
+function canonicalizePs5Game(game: Game): Game {
+  const official = findOfficialGame(game);
+  if (official) {
+    return {
+      ...official,
+      uid: game.uid || randomString(),
+      is_custom: false,
+    };
+  }
+
+  return {
+    uid: game.uid || randomString(),
+    id: game.id.trim(),
+    name: game.name.trim(),
+    executables: game.executables || [],
+    aliases: game.aliases || [],
+    third_party_skus: game.third_party_skus || [],
+    cover_image_hash: game.cover_image_hash,
+    icon_hash: game.icon_hash,
+    is_custom: game.is_custom ?? true,
+  };
+}
+
+// Reconcile saved entries against the official Discord database and collapse
+// duplicates by both Application ID and normalized title. This replaces stale
+// custom GTA VI IDs with the official detectable ID without adding a second row.
+function reconcilePs5Games(): void {
+  if (ps5Games.value.length === 0) return;
+
+  const previousSelectedUid = selectedGameUid.value;
+  const previousSelected =
+    ps5Games.value.find((game) => game.uid === previousSelectedUid) ?? null;
+  const previousSelectedId = previousSelected?.id ?? null;
+  const previousSelectedTitle = previousSelected
+    ? normalizeGameTitle(previousSelected.name)
+    : '';
+
+  const resolved: Game[] = [];
+  const byId = new Map<string, Game>();
+  const byTitle = new Map<string, Game>();
+
+  for (const saved of ps5Games.value) {
+    const canonical = canonicalizePs5Game(saved);
+    const titleKey = normalizeGameTitle(canonical.name);
+    const duplicate =
+      byId.get(canonical.id) ?? (titleKey ? byTitle.get(titleKey) : undefined);
+
+    if (!duplicate) {
+      resolved.push(canonical);
+      byId.set(canonical.id, canonical);
+      if (titleKey) byTitle.set(titleKey, canonical);
+      continue;
+    }
+
+    // Keep the earliest UID so the current selection survives the merge, but
+    // always prefer the verified official metadata and ID.
+    if (!canonical.is_custom) {
+      Object.assign(duplicate, canonical, { uid: duplicate.uid });
+    } else {
+      duplicate.cover_image_hash ||= canonical.cover_image_hash;
+      duplicate.icon_hash ||= canonical.icon_hash;
+      if (!duplicate.executables?.length) duplicate.executables = canonical.executables;
+      if (!duplicate.third_party_skus?.length) {
+        duplicate.third_party_skus = canonical.third_party_skus;
+      }
+    }
+
+    byId.set(duplicate.id, duplicate);
+    if (titleKey) byTitle.set(titleKey, duplicate);
+  }
+
+  ps5Games.value = resolved;
+
+  let nextSelected = previousSelectedUid
+    ? resolved.find((game) => game.uid === previousSelectedUid)
+    : undefined;
+  if (!nextSelected && previousSelectedId) {
+    nextSelected = resolved.find((game) => game.id === previousSelectedId);
+  }
+  if (!nextSelected && previousSelectedTitle) {
+    nextSelected = resolved.find(
+      (game) => normalizeGameTitle(game.name) === previousSelectedTitle
+    );
+  }
+
+  selectedGameUid.value = nextSelected?.uid ?? resolved[0]?.uid ?? null;
+  syncPersistedPs5Games();
+}
+
 function syncPersistedPs5Games() {
   if (typeof localStorage === 'undefined') return;
   if (!settings.value.persistGames) {
@@ -145,6 +278,10 @@ watch(
     syncPersistedPs5Games();
   }
 );
+
+watch(gameDB, () => {
+  reconcilePs5Games();
+});
 
 function isGamePinned(appId: string): boolean {
   return ps5Games.value.some((g) => g.id === appId);
@@ -182,30 +319,32 @@ function handleSearchKeydown(e: KeyboardEvent) {
 }
 
 function pinGame(game: Game) {
-  const existing = ps5Games.value.find((g) => g.id === game.id);
+  const canonical = canonicalizePs5Game(game);
+  const titleKey = normalizeGameTitle(canonical.name);
+  const previousSelection = selectedGameUid.value;
+  const shouldSelect = settings.value.autoSelectOnAdd || !previousSelection;
+  const existing = ps5Games.value.find(
+    (candidate) =>
+      candidate.id === canonical.id ||
+      (titleKey !== '' && normalizeGameTitle(candidate.name) === titleKey)
+  );
+
   if (existing) {
-    if (settings.value.autoSelectOnAdd || !selectedGameUid.value) {
-      selectedGameUid.value = existing.uid ?? null;
-    }
-    searchResultsIsOpen.value = false;
-    return;
+    Object.assign(existing, canonical, { uid: existing.uid });
+    reconcilePs5Games();
+  } else {
+    ps5Games.value.push(canonical);
+    reconcilePs5Games();
   }
 
-  const entry: Game = {
-    uid: randomString(),
-    id: game.id,
-    name: game.name,
-    executables: game.executables || [],
-    aliases: game.aliases || [],
-    third_party_skus: game.third_party_skus || [],
-    cover_image_hash: game.cover_image_hash,
-    icon_hash: game.icon_hash,
-    is_custom: game.is_custom ?? false,
-  };
-  ps5Games.value.push(entry);
-
-  if (settings.value.autoSelectOnAdd || !selectedGameUid.value) {
-    selectedGameUid.value = entry.uid ?? null;
+  if (shouldSelect) {
+    const pinned =
+      ps5Games.value.find((candidate) => candidate.id === canonical.id) ??
+      ps5Games.value.find(
+        (candidate) =>
+          titleKey !== '' && normalizeGameTitle(candidate.name) === titleKey
+      );
+    selectedGameUid.value = pinned?.uid ?? existing?.uid ?? null;
   }
 
   syncPersistedPs5Games();
@@ -371,7 +510,6 @@ async function handleToggleSpoof(game: Game | null) {
       const updated = await invoke<Ps5SpoofStatus>('start_ps5_spoof', {
         appId: game.id,
         gameName: game.name,
-        coverImageHash: game.cover_image_hash ?? game.icon_hash ?? null,
       });
       spoofStatus.value = updated;
       nowMs.value = Date.now();
@@ -448,6 +586,10 @@ onMounted(async () => {
   }
 
   await refreshTokenStatus();
+
+  // Fold any stale custom entries into the official database rows now that
+  // the saved list is hydrated and the shared game DB may already be cached.
+  reconcilePs5Games();
 
   if (isTauriEnvironment()) {
     try {
