@@ -10,11 +10,18 @@ mod ps5_gateway;
 mod rpc;
 mod runner;
 
-// Global static instance of the Discord client
-static DISCORD_CLIENT: OnceCell<Mutex<Option<rpc::Client>>> = OnceCell::new();
+#[derive(Default)]
+struct RpcSessionState {
+    client: Option<rpc::Client>,
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
+    disconnect_listener_registered: bool,
+}
 
-fn get_discord_client() -> &'static Mutex<Option<rpc::Client>> {
-    DISCORD_CLIENT.get_or_init(|| Mutex::new(None))
+// Global state of the local Discord IPC Rich Presence client
+static DISCORD_CLIENT: OnceCell<Mutex<RpcSessionState>> = OnceCell::new();
+
+fn get_discord_client() -> &'static Mutex<RpcSessionState> {
+    DISCORD_CLIENT.get_or_init(|| Mutex::new(RpcSessionState::default()))
 }
 
 fn runner_resource_name() -> &'static str {
@@ -41,12 +48,13 @@ fn bundle_binary_name(app_name: &str) -> String {
         .to_string()
 }
 
-fn game_folder_path(exe_dir: &Path, path: &str, app_id: i64) -> PathBuf {
+fn game_folder_path(exe_dir: &Path, path: &str, app_id: &str) -> PathBuf {
     let normalized_path = Path::new(path).to_string_lossy().to_string();
+    let clean_app_id: String = app_id.trim().chars().filter(|c| c.is_ascii_digit()).collect();
 
     exe_dir
         .join("games")
-        .join(app_id.to_string())
+        .join(if clean_app_id.is_empty() { "0" } else { &clean_app_id })
         .join(normalized_path)
 }
 
@@ -142,8 +150,8 @@ async fn create_fake_game(
     handle: tauri::AppHandle,
     path: &str,
     executable_name: &str,
-    path_len: i64,
-    app_id: i64,
+    _path_len: Option<i64>,
+    app_id: String,
     display_name: Option<String>,
 ) -> Result<String, String> {
     // Must create in the same directory as the executable to avoid permission issues
@@ -151,7 +159,7 @@ async fn create_fake_game(
     let exe_path: std::path::PathBuf = env::current_exe().unwrap_or_default();
     let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new(""));
 
-    let game_folder_path = game_folder_path(exe_dir, path, app_id);
+    let game_folder_path = game_folder_path(exe_dir, path, &app_id);
 
     println!("Game folder path: {:?}", game_folder_path);
     println!(
@@ -233,13 +241,13 @@ async fn run_background_process(
     name: &str,
     path: &str,
     executable_name: &str,
-    path_len: i64,
-    app_id: i64,
+    _path_len: Option<i64>,
+    app_id: String,
 ) -> Result<String, String> {
     let exe_path = env::current_exe().unwrap_or_default();
     let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new(""));
 
-    let game_folder_path = game_folder_path(exe_dir, path, app_id);
+    let game_folder_path = game_folder_path(exe_dir, path, &app_id);
 
     if is_app_bundle(executable_name) {
         #[cfg(target_os = "macos")]
@@ -347,80 +355,92 @@ async fn stop_process(exec_name: String) -> Result<(), String> {
     }
 }
 
-/// Usage: Calling from JS:
-/// ```javascript
-/// await invoke('connect_to_discord_rpc_3', json, 'connect' | 'disconnect');
 #[tauri::command(rename_all = "snake_case")]
-fn connect_to_discord_rpc_3(handle: AppHandle, activity_json: String, action: String) {
-    let app = handle.clone();
-
-    let event_connecting = "client_connecting";
-    let event_connected = "client_connected";
-    let event_disconnect = "event_disconnect";
-    let event_connect = "event_connect";
-
-    let activity = runner::parse_activity_json(&activity_json).unwrap();
-
-    let connecting_payload = serde_json::json!({
-        "app_id": activity.app_id,
-    });
-
-    let client_option = {
-        let mut client_guard = get_discord_client().lock().unwrap();
-        // Take the client out, leaving None in its place
-        client_guard.take()
-        // MutexGuard is dropped here at the end of scope
+fn connect_to_discord_rpc_3(
+    handle: AppHandle,
+    activity_json: String,
+    action: String,
+) -> Result<(), String> {
+    let (previous_client, previous_task, should_register_listener) = {
+        let mut guard = get_discord_client()
+            .lock()
+            .map_err(|_| "Failed to lock Discord RPC session state".to_string())?;
+        let prev_client = guard.client.take();
+        let prev_task = guard.task.take();
+        let needs_listener = !guard.disconnect_listener_registered;
+        guard.disconnect_listener_registered = true;
+        (prev_client, prev_task, needs_listener)
     };
 
-    let task = tauri::async_runtime::spawn(async move {
-        handle
-            .emit(event_connecting, connecting_payload)
-            .unwrap_or_else(|e| eprintln!("Failed to emit event: {}", e));
-
-        let client = runner::set_activity(activity_json)
-            .await
-            .map_err(|e| {
-                println!("Failed to set activity: {}", e);
-            })
-            .unwrap();
-
-        let connected_payload = serde_json::json!({
-            "app_id": activity.app_id,
+    if let Some(prev_task) = previous_task {
+        prev_task.abort();
+    }
+    if let Some(prev_client) = previous_client {
+        tauri::async_runtime::spawn(async move {
+            prev_client.discord.disconnect().await;
         });
+    }
 
-        {
-            let mut client_guard = get_discord_client().lock().unwrap();
-            *client_guard = Some(client);
-        }
-
-        handle
-            .emit(event_connected, connected_payload)
-            .unwrap_or_else(|e| {
-                eprintln!("Failed to emit event: {}", e);
-            });
-
-        handle.listen(event_disconnect, move |_| {
-            println!("Disconnecting from Discord RPC inner");
-            let disconnect_task = tauri::async_runtime::spawn(async move {
-                let client_option = {
-                    let mut client_guard = get_discord_client().lock().unwrap();
-                    // Take the client out, leaving None in its place
-                    client_guard.take()
-                    // MutexGuard is dropped here at the end of scope
-                };
-                if let Some(client) = client_option {
-                    client.discord.disconnect().await;
-                    println!("Disconnected from Discord RPC inner");
+    if should_register_listener {
+        handle.listen("event_disconnect", move |_| {
+            let (active_client, active_task) = {
+                if let Ok(mut guard) = get_discord_client().lock() {
+                    (guard.client.take(), guard.task.take())
+                } else {
+                    (None, None)
                 }
-            });
-            // disconnect_task.abort();
+            };
+            if let Some(t) = active_task {
+                t.abort();
+            }
+            if let Some(c) = active_client {
+                tauri::async_runtime::spawn(async move {
+                    c.discord.disconnect().await;
+                });
+            }
         });
+    }
+
+    if action.eq_ignore_ascii_case("disconnect") {
+        return Ok(());
+    }
+
+    let activity = runner::parse_activity_json(&activity_json)?;
+    let app_id_str = activity.app_id;
+
+    let task_handle = handle.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        let connecting_payload = serde_json::json!({
+            "app_id": app_id_str,
+        });
+        let _ = task_handle.emit("client_connecting", connecting_payload);
+
+        match runner::set_activity(activity_json).await {
+            Ok(client) => {
+                if let Ok(mut guard) = get_discord_client().lock() {
+                    guard.client = Some(client);
+                }
+                let connected_payload = serde_json::json!({
+                    "app_id": app_id_str,
+                });
+                let _ = task_handle.emit("client_connected", connected_payload);
+            }
+            Err(err) => {
+                eprintln!("Discord IPC Rich Presence skipped/failed: {}", err);
+                let error_payload = serde_json::json!({
+                    "app_id": app_id_str,
+                    "error": err,
+                });
+                let _ = task_handle.emit("client_disconnected", error_payload);
+            }
+        }
     });
 
-    app.listen(event_disconnect, move |_| {
-        println!("Disconnecting from Discord RPC...");
-        task.abort();
-    });
+    if let Ok(mut guard) = get_discord_client().lock() {
+        guard.task = Some(task);
+    }
+
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]

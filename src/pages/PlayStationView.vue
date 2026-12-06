@@ -569,6 +569,7 @@ async function handleToggleSpoof(game: Game | null) {
       const updated = await invoke<Ps5SpoofStatus>('start_ps5_spoof', {
         appId: game.id,
         gameName: game.name,
+        coverImageHash: game.cover_image_hash ?? game.icon_hash ?? null,
       });
       spoofStatus.value = updated;
       nowMs.value = Date.now();

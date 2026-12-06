@@ -4,7 +4,6 @@ import { onClickOutside, onKeyStroke, refDebounced } from '@vueuse/core';
 import { useFuse } from '@vueuse/integrations/useFuse';
 import type { UseFuseOptions } from '@vueuse/integrations';
 import { invoke } from '@tauri-apps/api/core';
-import { path } from '@tauri-apps/api';
 import { emit } from '@tauri-apps/api/event';
 import Fuse from 'fuse.js';
 import { isEmpty } from 'lodash-es';
@@ -337,10 +336,10 @@ async function createDummyGame(game: Game | null, executable: GameExecutable) {
   const executableItem = gameToInstall?.executables.find((exe) => exe.name === executable.name);
   if (gameToInstall && executableItem) {
     const payload = {
-      path: executable.path,
-      executable_name: executable.filename,
-      path_len: executable.segments,
-      app_id: Number(gameToInstall.id),
+      path: executable.path ?? '',
+      executable_name: executable.filename ?? executable.name,
+      path_len: executable.segments ?? 1,
+      app_id: gameToInstall.id,
       display_name: gameToInstall.name,
     };
     console.log(payload);
@@ -366,15 +365,23 @@ async function installAndPlay({ game, executable }: { game: Game; executable: Ga
   }
 }
 
-// Sends the same complete Rich Presence activity card Discord renders for
-// official games: game name, details/state lines, elapsed timer and cover art.
+function resolveRpcCoverAsset(game: Game): string | undefined {
+  if (game.id === OFFICIAL_GTA_VI_APP_ID) {
+    return 'mp:external/RudOSlaJER1OIu5z4xhGl_AmVrxmhHAE08opkpOSC9c/https/image.api.playstation.com/vulcan/ap/rnd/202606/1818/9f51f0ccdb65bd29c36a0907a738c2902a712f03e2fd6470.png';
+  }
+  const hash = game.cover_image_hash || game.icon_hash;
+  if (!hash) return undefined;
+  return `mp:app-icons/${game.id}/${hash}.png`;
+}
+
+// Sends the complete Rich Presence activity card Discord renders for official PC games.
 function sendRichPresence(game: Game) {
   void invoke('connect_to_discord_rpc_3', {
     activity_json: JSON.stringify({
       app_id: game.id,
       details: 'Discord Quest',
       state: `Playing ${game.name}`,
-      largeImageKey: game.cover_image_hash || game.icon_hash,
+      largeImageKey: resolveRpcCoverAsset(game),
       largeImageText: game.name,
       timestamp: Math.floor(Date.now() / 1000),
       activity_kind: 0,
@@ -401,11 +408,10 @@ async function playGame({ game, executable }: { game: Game; executable: GameExec
     if (gameToPlay && executableItem) {
       const payload = {
         name: game.name,
-        path: executable.path,
-        executable_name: executable.filename,
-        path_len: executable.segments,
-        app_id: Number(gameToPlay.id),
-        exec_path: path.join(executable.path!, executable.filename!),
+        path: executable.path ?? '',
+        executable_name: executable.filename ?? executable.name,
+        path_len: executable.segments ?? 1,
+        app_id: gameToPlay.id,
       };
       await invoke('run_background_process', payload);
       gameToPlay.is_running = true;
@@ -485,18 +491,23 @@ async function continueRPCRisk(game: Game | null) {
         app_id: gameToTest.id,
         details: 'Discord Quest',
         state: `Playing ${gameToTest.name}`,
-        largeImageKey: gameToTest.cover_image_hash || gameToTest.icon_hash,
+        largeImageKey: resolveRpcCoverAsset(gameToTest),
         largeImageText: gameToTest.name,
         timestamp: Math.floor(Date.now() / 1000),
         activity_kind: 0,
       }),
       action: 'connect',
-    }).then(() => {
-      isConnectedToRPC.value = true;
-      gameToTest.is_running = true;
-      currentlyPlaying.value = gameToTest.id;
-      isConnecting.value = false;
-    });
+    })
+      .then(() => {
+        isConnectedToRPC.value = true;
+        gameToTest.is_running = true;
+        currentlyPlaying.value = gameToTest.id;
+        isConnecting.value = false;
+      })
+      .catch((error) => {
+        console.error('Failed to connect experimental RPC:', error);
+        isConnecting.value = false;
+      });
 
     hideDialog();
   }

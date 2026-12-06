@@ -1,5 +1,4 @@
-import { Game } from "@/types/types";
-import { InjectionKey } from "vue";
+import type { InjectionKey } from "vue";
 
 export const EXECUTABLE_OS = {
     WINDOWS: 'win32',

@@ -2,6 +2,7 @@ use futures_util::{SinkExt, StreamExt};
 use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -73,6 +74,7 @@ enum GatewayCommand {
         app_id: String,
         game_name: String,
         started_at_ms: u64,
+        large_image_asset: Option<String>,
     },
     Stop,
 }
@@ -97,6 +99,7 @@ impl Default for Ps5SpoofManager {
 
 static TOKEN_CACHE: OnceCell<Mutex<Option<String>>> = OnceCell::new();
 static SPOOF_MANAGER: OnceCell<Mutex<Ps5SpoofManager>> = OnceCell::new();
+static COVER_ASSET_CACHE: OnceCell<Mutex<HashMap<String, Option<String>>>> = OnceCell::new();
 
 fn get_token_cache() -> &'static Mutex<Option<String>> {
     TOKEN_CACHE.get_or_init(|| Mutex::new(None))
@@ -104,6 +107,10 @@ fn get_token_cache() -> &'static Mutex<Option<String>> {
 
 fn get_spoof_manager() -> &'static Mutex<Ps5SpoofManager> {
     SPOOF_MANAGER.get_or_init(|| Mutex::new(Ps5SpoofManager::default()))
+}
+
+fn get_cover_asset_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
+    COVER_ASSET_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub fn current_unix_ms() -> u64 {
@@ -292,12 +299,132 @@ pub fn canonicalize_ps5_target(app_id: &str, game_name: &str) -> (String, String
     (trimmed_id.to_string(), trimmed_name.to_string())
 }
 
+#[derive(Deserialize)]
+struct DiscordRpcAppMeta {
+    #[serde(default)]
+    cover_image: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DiscordOauthAsset {
+    id: String,
+}
+
+/// Converts a raw detectable `cover_image_hash` / `icon_hash` or an existing
+/// `mp:` / numeric asset key into a Gateway-compatible `assets.large_image` string.
+pub fn format_cover_asset_key(app_id: &str, raw_key_or_hash: &str) -> Option<String> {
+    let clean = raw_key_or_hash.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    if clean.starts_with("mp:") {
+        return Some(clean.to_string());
+    }
+    if let Some(rest) = clean.strip_prefix("https://") {
+        return Some(format!("mp:external/{}", rest));
+    }
+    if clean.chars().all(|c| c.is_ascii_digit()) {
+        return Some(clean.to_string());
+    }
+    Some(format!("mp:app-icons/{}/{}.png", app_id.trim(), clean))
+}
+
+/// Dynamically resolves the official cover art asset key for any PS5 / Discord game:
+/// 1. Official GTA VI (`1445160676522856458`) -> Sony PSN Store 9-panel collage (`mp:external/...`).
+/// 2. Discord `/api/v9/applications/{id}/rpc` -> `cover_image` (`mp:app-icons/{id}/{cover}.png`).
+/// 3. Discord `/api/v9/oauth2/applications/{id}/assets` -> Rich Presence asset `id`.
+/// 4. Discord `/rpc` `icon` or detectable fallback `cover_image_hash` (`mp:app-icons/{id}/{hash}.png`).
+pub async fn resolve_official_ps5_cover_asset(
+    app_id: &str,
+    fallback_cover_hash: Option<&str>,
+) -> Option<String> {
+    let clean_id = app_id.trim();
+    if clean_id.is_empty() {
+        return None;
+    }
+
+    if clean_id == OFFICIAL_GTA_VI_APP_ID {
+        return Some(OFFICIAL_GTA_VI_PSN_COLLAGE_ASSET.to_string());
+    }
+
+    if let Ok(cache) = get_cover_asset_cache().lock() {
+        if let Some(cached) = cache.get(clean_id) {
+            if cached.is_some() {
+                return cached.clone();
+            }
+        }
+    }
+
+    let mut resolved: Option<String> = None;
+
+    if let Ok(http) = tauri_plugin_http::reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+    {
+        let rpc_url = format!("https://discord.com/api/v9/applications/{}/rpc", clean_id);
+        let mut rpc_icon_fallback: Option<String> = None;
+
+        if let Ok(resp) = http.get(&rpc_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    if let Ok(meta) = serde_json::from_str::<DiscordRpcAppMeta>(&body) {
+                        if let Some(cover) = meta.cover_image.as_deref() {
+                            resolved = format_cover_asset_key(clean_id, cover);
+                        }
+                        rpc_icon_fallback = meta
+                            .icon
+                            .as_deref()
+                            .and_then(|ic| format_cover_asset_key(clean_id, ic));
+                    }
+                }
+            }
+        }
+
+        if resolved.is_none() {
+            let assets_url = format!(
+                "https://discord.com/api/v9/oauth2/applications/{}/assets",
+                clean_id
+            );
+            if let Ok(resp) = http.get(&assets_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(body) = resp.text().await {
+                        if let Ok(assets) = serde_json::from_str::<Vec<DiscordOauthAsset>>(&body) {
+                            if let Some(first) = assets.first() {
+                                resolved = format_cover_asset_key(clean_id, &first.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if resolved.is_none() {
+            resolved = rpc_icon_fallback;
+        }
+    }
+
+    if resolved.is_none() {
+        resolved = fallback_cover_hash.and_then(|h| format_cover_asset_key(clean_id, h));
+    }
+
+    if resolved.is_some() {
+        if let Ok(mut cache) = get_cover_asset_cache().lock() {
+            cache.insert(clean_id.to_string(), resolved.clone());
+        }
+    }
+
+    resolved
+}
+
 #[tauri::command]
 pub async fn start_ps5_spoof(
     handle: AppHandle,
     app_id: String,
     game_name: String,
     token: Option<String>,
+    cover_image_hash: Option<String>,
 ) -> Result<Ps5SpoofStatus, String> {
     let (clean_app_id, clean_game_name) = canonicalize_ps5_target(&app_id, &game_name);
 
@@ -320,6 +447,9 @@ pub async fn start_ps5_spoof(
     }
     let token = resolved_token;
 
+    let large_image_asset =
+        resolve_official_ps5_cover_asset(&clean_app_id, cover_image_hash.as_deref()).await;
+
     let started_at_ms = current_unix_ms();
 
     // Check if we already have a live Gateway connection with the exact same token
@@ -335,6 +465,7 @@ pub async fn start_ps5_spoof(
                         app_id: clean_app_id.clone(),
                         game_name: clean_game_name.clone(),
                         started_at_ms,
+                        large_image_asset: large_image_asset.clone(),
                     })
                     .is_ok()
                 {
@@ -383,6 +514,7 @@ pub async fn start_ps5_spoof(
                 clean_app_id,
                 clean_game_name,
                 started_at_ms,
+                large_image_asset,
                 rx,
             )
             .await;
@@ -415,16 +547,25 @@ pub async fn stop_ps5_spoof(handle: AppHandle) -> Result<Ps5SpoofStatus, String>
 
 /// Builds the clean Discord activity card used for PS5 presence.
 ///
-/// Sends `application_id`, `name`, `type: 0` (Playing), `platform: "ps5"`, and
-/// `timestamps` (`start`) with strictly zero `details` or `state` fields.
-/// For Grand Theft Auto VI (`1445160676522856458`), attaches Sony's official
-/// 9-panel PlayStation Store collage cover art via Discord's `mp:external` proxy
-/// so Discord renders the full-bleed PS5 collage card instead of the plain white
-/// square `icon_hash`.
-pub fn build_ps5_activity(app_id: &str, game_name: &str, started_at_ms: u64) -> Value {
-    if app_id == OFFICIAL_GTA_VI_APP_ID {
+/// Sends ONLY `application_id`, `name`, `type: 0` (Playing), `platform: "ps5"`,
+/// `timestamps` (`start`), and `assets: { large_image: "<official_asset_key>" }`
+/// — keeping `details` and `state` completely omitted so Discord renders full-bleed
+/// official cover art with zero extra text lines underneath.
+pub fn build_ps5_activity(
+    app_id: &str,
+    game_name: &str,
+    started_at_ms: u64,
+    large_image_asset: Option<&str>,
+) -> Value {
+    let resolved_asset = if app_id == OFFICIAL_GTA_VI_APP_ID {
+        Some(OFFICIAL_GTA_VI_PSN_COLLAGE_ASSET)
+    } else {
+        large_image_asset.map(str::trim).filter(|s| !s.is_empty())
+    };
+
+    if let Some(asset_key) = resolved_asset {
         return json!({
-            "application_id": OFFICIAL_GTA_VI_APP_ID,
+            "application_id": app_id,
             "name": game_name,
             "type": 0,
             "platform": "ps5",
@@ -432,8 +573,7 @@ pub fn build_ps5_activity(app_id: &str, game_name: &str, started_at_ms: u64) -> 
                 "start": started_at_ms
             },
             "assets": {
-                "large_image": OFFICIAL_GTA_VI_PSN_COLLAGE_ASSET,
-                "large_text": OFFICIAL_GTA_VI_NAME
+                "large_image": asset_key
             }
         });
     }
@@ -449,12 +589,17 @@ pub fn build_ps5_activity(app_id: &str, game_name: &str, started_at_ms: u64) -> 
     })
 }
 
-pub fn build_presence_update_payload(app_id: &str, game_name: &str, started_at_ms: u64) -> Value {
+pub fn build_presence_update_payload(
+    app_id: &str,
+    game_name: &str,
+    started_at_ms: u64,
+    large_image_asset: Option<&str>,
+) -> Value {
     json!({
         "op": 3,
         "d": {
             "since": 0,
-            "activities": [build_ps5_activity(app_id, game_name, started_at_ms)],
+            "activities": [build_ps5_activity(app_id, game_name, started_at_ms, large_image_asset)],
             "status": "online",
             "afk": false
         }
@@ -478,11 +623,12 @@ pub fn build_identify_payload(
     app_id: &str,
     game_name: &str,
     started_at_ms: u64,
+    large_image_asset: Option<&str>,
 ) -> Value {
     let presence = json!({
         "status": "online",
         "since": 0,
-        "activities": [build_ps5_activity(app_id, game_name, started_at_ms)],
+        "activities": [build_ps5_activity(app_id, game_name, started_at_ms, large_image_asset)],
         "afk": false
     });
 
@@ -601,6 +747,7 @@ async fn run_gateway_supervisor(
     mut app_id: String,
     mut game_name: String,
     mut started_at_ms: u64,
+    mut large_image_asset: Option<String>,
     mut control_rx: mpsc::UnboundedReceiver<GatewayCommand>,
 ) {
     let mut resume_session_id: Option<String> = None;
@@ -626,6 +773,7 @@ async fn run_gateway_supervisor(
             &mut app_id,
             &mut game_name,
             &mut started_at_ms,
+            &mut large_image_asset,
             &mut resume_session_id,
             &mut resume_gateway_url,
             &mut last_seq,
@@ -675,10 +823,11 @@ async fn run_gateway_supervisor(
                         _ = &mut sleep_fut => break,
                         cmd = control_rx.recv() => {
                             match cmd {
-                                Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start }) => {
+                                Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start, large_image_asset: new_asset }) => {
                                     app_id = new_id;
                                     game_name = new_name;
                                     started_at_ms = new_start;
+                                    large_image_asset = new_asset;
                                 }
                                 Some(GatewayCommand::Stop) | None => {
                                     update_and_emit_status(&handle, manager_session_id, |st| {
@@ -704,6 +853,7 @@ async fn run_single_gateway_connection(
     app_id: &mut String,
     game_name: &mut String,
     started_at_ms: &mut u64,
+    large_image_asset: &mut Option<String>,
     resume_session_id: &mut Option<String>,
     resume_gateway_url: &mut Option<String>,
     last_seq: &mut Option<u64>,
@@ -768,14 +918,16 @@ async fn run_single_gateway_connection(
 
             cmd = control_rx.recv() => {
                 match cmd {
-                    Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start }) => {
+                    Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start, large_image_asset: new_asset }) => {
                         *app_id = new_id;
                         *game_name = new_name;
                         *started_at_ms = new_start;
+                        *large_image_asset = new_asset;
                         let presence = build_presence_update_payload(
                             app_id,
                             game_name,
                             *started_at_ms,
+                            large_image_asset.as_deref(),
                         )
                         .to_string();
                         if write.send(Message::Text(presence.into())).await.is_err() {
@@ -835,6 +987,7 @@ async fn run_single_gateway_connection(
                                             app_id,
                                             game_name,
                                             *started_at_ms,
+                                            large_image_asset.as_deref(),
                                         )
                                     };
 
@@ -875,6 +1028,7 @@ async fn run_single_gateway_connection(
                                             app_id,
                                             game_name,
                                             *started_at_ms,
+                                            large_image_asset.as_deref(),
                                         )
                                         .to_string();
                                         let _ = write.send(Message::Text(presence.into())).await;
@@ -899,6 +1053,7 @@ async fn run_single_gateway_connection(
                                             app_id,
                                             game_name,
                                             *started_at_ms,
+                                            large_image_asset.as_deref(),
                                         )
                                         .to_string();
                                         let _ = write.send(Message::Text(presence.into())).await;
@@ -990,24 +1145,42 @@ mod tests {
 
     #[test]
     fn test_ps5_presence_update_payload_structure() {
-        let payload =
-            build_presence_update_payload("356875221078245376", "Overwatch", 1_765_006_800_000);
+        let asset_key = format_cover_asset_key(
+            "1440131603887296535",
+            "46dcf910cc031126955de3d5fb6a9cf5",
+        );
+        assert_eq!(
+            asset_key.as_deref(),
+            Some("mp:app-icons/1440131603887296535/46dcf910cc031126955de3d5fb6a9cf5.png")
+        );
+
+        let payload = build_presence_update_payload(
+            "1440131603887296535",
+            "ASTRO BOT",
+            1_765_006_800_000,
+            asset_key.as_deref(),
+        );
         assert_eq!(payload["op"], 3);
         assert_eq!(payload["d"]["status"], "online");
         assert_eq!(payload["d"]["afk"], false);
 
         let activity = &payload["d"]["activities"][0];
-        assert_eq!(activity["name"], "Overwatch");
+        assert_eq!(activity["name"], "ASTRO BOT");
         assert_eq!(activity["type"], 0);
-        assert_eq!(activity["application_id"], "356875221078245376");
+        assert_eq!(activity["application_id"], "1440131603887296535");
         assert_eq!(activity["platform"], "ps5");
         assert_eq!(activity["timestamps"]["start"], 1_765_006_800_000u64);
+        assert_eq!(
+            activity["assets"]["large_image"],
+            "mp:app-icons/1440131603887296535/46dcf910cc031126955de3d5fb6a9cf5.png"
+        );
 
-        // Standard PS5 games carry strictly the 5 core fields with zero details, state, or assets.
-        assert_eq!(activity.as_object().unwrap().len(), 5);
+        // Strictly 6 keys on activity and 1 key (`large_image`) on assets — zero details/state/large_text.
+        assert_eq!(activity.as_object().unwrap().len(), 6);
+        assert_eq!(activity["assets"].as_object().unwrap().len(), 1);
         assert!(activity.get("details").is_none());
         assert!(activity.get("state").is_none());
-        assert!(activity.get("assets").is_none());
+        assert!(activity["assets"].get("large_text").is_none());
     }
 
     #[test]
@@ -1017,7 +1190,8 @@ mod tests {
         assert_eq!(canonical_id, OFFICIAL_GTA_VI_APP_ID);
         assert_eq!(canonical_name, OFFICIAL_GTA_VI_NAME);
 
-        let activity = build_ps5_activity(&canonical_id, &canonical_name, 1_700_000_000_000);
+        let activity =
+            build_ps5_activity(&canonical_id, &canonical_name, 1_700_000_000_000, None);
         assert_eq!(activity["application_id"], OFFICIAL_GTA_VI_APP_ID);
         assert_eq!(activity["name"], OFFICIAL_GTA_VI_NAME);
         assert_eq!(activity["type"], 0);
@@ -1027,7 +1201,8 @@ mod tests {
             activity["assets"]["large_image"],
             OFFICIAL_GTA_VI_PSN_COLLAGE_ASSET
         );
-        assert_eq!(activity["assets"]["large_text"], OFFICIAL_GTA_VI_NAME);
+        assert_eq!(activity["assets"].as_object().unwrap().len(), 1);
+        assert!(activity["assets"].get("large_text").is_none());
         assert!(activity.get("details").is_none());
         assert!(activity.get("state").is_none());
     }
@@ -1036,9 +1211,10 @@ mod tests {
     fn test_identify_and_clear_payloads() {
         let identify = build_identify_payload(
             "user_token_example_12345",
-            "123456789",
-            "Astro Bot",
+            "1440131603887296535",
+            "ASTRO BOT",
             1_700_000_000_000,
+            Some("mp:app-icons/1440131603887296535/46dcf910cc031126955de3d5fb6a9cf5.png"),
         );
         assert_eq!(identify["op"], 2);
         assert_eq!(identify["d"]["capabilities"], 16381);
@@ -1047,8 +1223,15 @@ mod tests {
             identify["d"]["presence"]["activities"][0]["platform"],
             "ps5"
         );
+        assert_eq!(
+            identify["d"]["presence"]["activities"][0]["assets"]["large_image"],
+            "mp:app-icons/1440131603887296535/46dcf910cc031126955de3d5fb6a9cf5.png"
+        );
         assert!(identify["d"]["presence"]["activities"][0]
-            .get("assets")
+            .get("details")
+            .is_none());
+        assert!(identify["d"]["presence"]["activities"][0]
+            .get("state")
             .is_none());
 
         let clear = build_clear_presence_payload();

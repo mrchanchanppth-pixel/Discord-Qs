@@ -18,6 +18,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: windows-release-${{ github.sha }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -71,7 +75,10 @@ jobs:
             git push origin "HEAD:refs/tags/$tag" --force
           } else {
             $tag = "v$ver"
-            git push origin "HEAD:refs/tags/$tag" --force
+            $existingRef = git ls-remote --tags origin "refs/tags/$tag"
+            if (-not ($existingRef -and $existingRef.StartsWith("${{ github.sha }}"))) {
+              git push origin "HEAD:refs/tags/$tag" --force
+            }
           }
 
           Write-Host "Publishing release tag: $tag (version: $ver)"

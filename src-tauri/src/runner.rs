@@ -1,5 +1,4 @@
-use discord_sdk::activity::{ActivityBuilder, ActivityKind};
-use std::{fmt::Error, io::ErrorKind, ops::Deref};
+use discord_sdk::activity::ActivityBuilder;
 
 use crate::rpc::{self, Client};
 use serde::Deserialize;
@@ -54,19 +53,13 @@ pub fn create_activity(activity_json: String) -> Result<CreateActivityResult, St
     let mut rp: discord_sdk::activity::ActivityBuilder =
         rpc::ds::activity::ActivityBuilder::default();
 
-    if Some(activity_kind) != None {
-        if activity_kind == 0 {
-            rp = rp.kind(rpc::ds::activity::ActivityKind::Playing);
-        } else if activity_kind == 2 {
-            rp = rp.kind(rpc::ds::activity::ActivityKind::Listening);
-        } else if activity_kind == 3 {
-            rp = rp.kind(rpc::ds::activity::ActivityKind::Watching);
-        } else if activity_kind == 5 {
-            rp = rp.kind(rpc::ds::activity::ActivityKind::Competing);
-        } else {
-            rp = rp.kind(rpc::ds::activity::ActivityKind::Playing);
-        }
-    }
+    let kind = match activity_kind {
+        2 => rpc::ds::activity::ActivityKind::Listening,
+        3 => rpc::ds::activity::ActivityKind::Watching,
+        5 => rpc::ds::activity::ActivityKind::Competing,
+        _ => rpc::ds::activity::ActivityKind::Playing,
+    };
+    rp = rp.kind(kind);
 
     // details
     if !details.is_empty() {
@@ -100,7 +93,7 @@ pub async fn set_activity(activity_json: String) -> Result<Client, String> {
     let app_id: i64 = activity_result.app_id as i64;
     let activity_builder = activity_result.activity;
 
-    let client = rpc::make_client(app_id, rpc::ds::Subscriptions::ACTIVITY).await;
+    let client = rpc::make_client(app_id, rpc::ds::Subscriptions::ACTIVITY).await?;
     client
         .discord
         .update_activity(activity_builder)

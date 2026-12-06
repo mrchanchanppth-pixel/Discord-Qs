@@ -16,16 +16,25 @@
       "identifier": "http:default",
       "allow": [
         {
-          "url": "https://discord.com"
+          "url": "https://discord.com/**"
         },
         {
-          "url": "https://github.com"
+          "url": "https://cdn.discordapp.com/**"
         },
         {
-          "url": "http://asset.localhost"
+          "url": "https://media.discordapp.net/**"
         },
         {
-          "url": "http://tauri.localhost"
+          "url": "https://github.com/**"
+        },
+        {
+          "url": "https://objects.githubusercontent.com/**"
+        },
+        {
+          "url": "http://asset.localhost/**"
+        },
+        {
+          "url": "http://tauri.localhost/**"
         }
       ]
     }
