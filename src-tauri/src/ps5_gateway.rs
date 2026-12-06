@@ -1,0 +1,926 @@
+use futures_util::{SinkExt, StreamExt};
+use once_cell::sync::OnceCell;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::mpsc;
+use tokio::time::{Instant, MissedTickBehavior};
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::protocol::{Message, WebSocketConfig},
+};
+
+const DEFAULT_GATEWAY_URL: &str = "wss://gateway.discord.gg/?v=10&encoding=json";
+const AUTH_CONFIG_FILENAME: &str = "ps5_auth.json";
+const SPOOF_STATUS_EVENT: &str = "ps5_spoof_status";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredAuthConfig {
+    discord_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenStatus {
+    pub has_token: bool,
+    pub masked_preview: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpoofConnectionState {
+    Disconnected,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Ps5SpoofStatus {
+    pub state: SpoofConnectionState,
+    pub is_active: bool,
+    pub app_id: Option<String>,
+    pub game_name: Option<String>,
+    pub started_at_ms: Option<u64>,
+    pub username: Option<String>,
+    pub error: Option<String>,
+}
+
+impl Default for Ps5SpoofStatus {
+    fn default() -> Self {
+        Self {
+            state: SpoofConnectionState::Disconnected,
+            is_active: false,
+            app_id: None,
+            game_name: None,
+            started_at_ms: None,
+            username: None,
+            error: None,
+        }
+    }
+}
+
+enum GatewayCommand {
+    UpdateGame {
+        app_id: String,
+        game_name: String,
+        started_at_ms: u64,
+    },
+    Stop,
+}
+
+struct Ps5SpoofManager {
+    session_id_counter: u64,
+    active_token: Option<String>,
+    control_tx: Option<mpsc::UnboundedSender<GatewayCommand>>,
+    status: Ps5SpoofStatus,
+}
+
+impl Default for Ps5SpoofManager {
+    fn default() -> Self {
+        Self {
+            session_id_counter: 0,
+            active_token: None,
+            control_tx: None,
+            status: Ps5SpoofStatus::default(),
+        }
+    }
+}
+
+static TOKEN_CACHE: OnceCell<Mutex<Option<String>>> = OnceCell::new();
+static SPOOF_MANAGER: OnceCell<Mutex<Ps5SpoofManager>> = OnceCell::new();
+
+fn get_token_cache() -> &'static Mutex<Option<String>> {
+    TOKEN_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn get_spoof_manager() -> &'static Mutex<Ps5SpoofManager> {
+    SPOOF_MANAGER.get_or_init(|| Mutex::new(Ps5SpoofManager::default()))
+}
+
+pub fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_else(|_| Duration::from_secs(0))
+        .as_millis() as u64
+}
+
+pub fn normalize_token(raw: &str) -> String {
+    let trimmed = raw.trim();
+    trimmed
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string()
+}
+
+pub fn mask_token(token: &str) -> String {
+    let clean = normalize_token(token);
+    if clean.is_empty() {
+        return String::new();
+    }
+    let chars: Vec<char> = clean.chars().collect();
+    if chars.len() <= 10 {
+        return "••••••••".to_string();
+    }
+    let prefix: String = chars[..4].iter().collect();
+    let suffix: String = chars[chars.len() - 4..].iter().collect();
+    format!("{}••••••••{}", prefix, suffix)
+}
+
+fn resolve_auth_file_path(handle: &AppHandle) -> Result<PathBuf, String> {
+    let config_dir = handle
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("Failed to resolve app config directory: {}", e))?;
+    Ok(config_dir.join(AUTH_CONFIG_FILENAME))
+}
+
+fn read_persisted_token(handle: &AppHandle) -> Result<String, String> {
+    {
+        let guard = get_token_cache()
+            .lock()
+            .map_err(|_| "Failed to lock token cache".to_string())?;
+        if let Some(cached) = guard.as_ref() {
+            return Ok(cached.clone());
+        }
+    }
+
+    let auth_path = resolve_auth_file_path(handle)?;
+    if !auth_path.exists() {
+        return Ok(String::new());
+    }
+
+    let contents = fs::read_to_string(&auth_path)
+        .map_err(|e| format!("Failed to read saved token config: {}", e))?;
+    let parsed: StoredAuthConfig = serde_json::from_str(&contents)
+        .map_err(|e| format!("Failed to parse saved token config: {}", e))?;
+    let normalized = normalize_token(&parsed.discord_token);
+
+    {
+        let mut guard = get_token_cache()
+            .lock()
+            .map_err(|_| "Failed to lock token cache".to_string())?;
+        *guard = Some(normalized.clone());
+    }
+
+    Ok(normalized)
+}
+
+#[tauri::command]
+pub fn save_discord_token(handle: AppHandle, token: String) -> Result<TokenStatus, String> {
+    let normalized = normalize_token(&token);
+    let auth_path = resolve_auth_file_path(&handle)?;
+
+    if let Some(parent) = auth_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create app config directory: {}", e))?;
+    }
+
+    if normalized.is_empty() {
+        if auth_path.exists() {
+            let _ = fs::remove_file(&auth_path);
+        }
+    } else {
+        let payload = StoredAuthConfig {
+            discord_token: normalized.clone(),
+        };
+        let serialized = serde_json::to_string_pretty(&payload)
+            .map_err(|e| format!("Failed to serialize token config: {}", e))?;
+        fs::write(&auth_path, serialized)
+            .map_err(|e| format!("Failed to save token config: {}", e))?;
+    }
+
+    {
+        let mut guard = get_token_cache()
+            .lock()
+            .map_err(|_| "Failed to lock token cache".to_string())?;
+        *guard = Some(normalized.clone());
+    }
+
+    Ok(TokenStatus {
+        has_token: !normalized.is_empty(),
+        masked_preview: mask_token(&normalized),
+    })
+}
+
+#[tauri::command]
+pub fn get_discord_token(handle: AppHandle) -> Result<String, String> {
+    read_persisted_token(&handle)
+}
+
+#[tauri::command]
+pub fn get_discord_token_status(handle: AppHandle) -> Result<TokenStatus, String> {
+    let token = read_persisted_token(&handle)?;
+    Ok(TokenStatus {
+        has_token: !token.is_empty(),
+        masked_preview: mask_token(&token),
+    })
+}
+
+#[tauri::command]
+pub fn get_ps5_spoof_status() -> Result<Ps5SpoofStatus, String> {
+    let guard = get_spoof_manager()
+        .lock()
+        .map_err(|_| "Failed to lock PS5 spoof manager".to_string())?;
+    Ok(guard.status.clone())
+}
+
+fn update_and_emit_status<F>(handle: &AppHandle, session_id: u64, mutator: F) -> Option<Ps5SpoofStatus>
+where
+    F: FnOnce(&mut Ps5SpoofStatus),
+{
+    let updated = {
+        let mut guard = get_spoof_manager().lock().ok()?;
+        if guard.session_id_counter != session_id {
+            return None;
+        }
+        mutator(&mut guard.status);
+        if !guard.status.is_active {
+            guard.control_tx = None;
+            guard.active_token = None;
+        }
+        guard.status.clone()
+    };
+
+    let _ = handle.emit(SPOOF_STATUS_EVENT, &updated);
+    Some(updated)
+}
+
+#[tauri::command]
+pub async fn start_ps5_spoof(
+    handle: AppHandle,
+    app_id: String,
+    game_name: String,
+) -> Result<Ps5SpoofStatus, String> {
+    let clean_app_id = app_id.trim().to_string();
+    let clean_game_name = game_name.trim().to_string();
+
+    if clean_app_id.is_empty() || !clean_app_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Please provide a valid numeric Discord Application ID.".to_string());
+    }
+    if clean_game_name.is_empty() {
+        return Err("Please provide a non-empty game name.".to_string());
+    }
+
+    let token = read_persisted_token(&handle)?;
+    if token.is_empty() {
+        return Err(
+            "No Discord User Token saved. Open Settings and save your Discord User Token first."
+                .to_string(),
+        );
+    }
+
+    let started_at_ms = current_unix_ms();
+
+    // Check if we already have a live Gateway connection with the exact same token
+    {
+        let mut guard = get_spoof_manager()
+            .lock()
+            .map_err(|_| "Failed to lock PS5 spoof manager".to_string())?;
+
+        if guard.status.is_active && guard.active_token.as_deref() == Some(token.as_str()) {
+            if let Some(tx) = guard.control_tx.as_ref() {
+                if tx
+                    .send(GatewayCommand::UpdateGame {
+                        app_id: clean_app_id.clone(),
+                        game_name: clean_game_name.clone(),
+                        started_at_ms,
+                    })
+                    .is_ok()
+                {
+                    guard.status.app_id = Some(clean_app_id);
+                    guard.status.game_name = Some(clean_game_name);
+                    guard.status.started_at_ms = Some(started_at_ms);
+                    guard.status.error = None;
+                    let snapshot = guard.status.clone();
+                    let _ = handle.emit(SPOOF_STATUS_EVENT, &snapshot);
+                    return Ok(snapshot);
+                }
+            }
+        }
+
+        // Stop any previous session before starting a fresh one
+        if let Some(prev_tx) = guard.control_tx.take() {
+            let _ = prev_tx.send(GatewayCommand::Stop);
+        }
+
+        guard.session_id_counter = guard.session_id_counter.wrapping_add(1);
+        let session_id = guard.session_id_counter;
+        let (tx, rx) = mpsc::unbounded_channel();
+
+        let initial_status = Ps5SpoofStatus {
+            state: SpoofConnectionState::Connecting,
+            is_active: true,
+            app_id: Some(clean_app_id.clone()),
+            game_name: Some(clean_game_name.clone()),
+            started_at_ms: Some(started_at_ms),
+            username: None,
+            error: None,
+        };
+
+        guard.active_token = Some(token.clone());
+        guard.control_tx = Some(tx);
+        guard.status = initial_status.clone();
+
+        let _ = handle.emit(SPOOF_STATUS_EVENT, &initial_status);
+
+        let task_handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            run_gateway_supervisor(
+                task_handle,
+                session_id,
+                token,
+                clean_app_id,
+                clean_game_name,
+                started_at_ms,
+                rx,
+            )
+            .await;
+        });
+
+        Ok(initial_status)
+    }
+}
+
+#[tauri::command]
+pub async fn stop_ps5_spoof(handle: AppHandle) -> Result<Ps5SpoofStatus, String> {
+    let stopped_status = {
+        let mut guard = get_spoof_manager()
+            .lock()
+            .map_err(|_| "Failed to lock PS5 spoof manager".to_string())?;
+
+        if let Some(tx) = guard.control_tx.take() {
+            let _ = tx.send(GatewayCommand::Stop);
+        }
+
+        guard.session_id_counter = guard.session_id_counter.wrapping_add(1);
+        guard.active_token = None;
+        guard.status = Ps5SpoofStatus::default();
+        guard.status.clone()
+    };
+
+    let _ = handle.emit(SPOOF_STATUS_EVENT, &stopped_status);
+    Ok(stopped_status)
+}
+
+pub fn build_ps5_activity(app_id: &str, game_name: &str, started_at_ms: u64) -> Value {
+    json!({
+        "name": game_name,
+        "type": 0,
+        "application_id": app_id,
+        "platform": "ps5",
+        "timestamps": {
+            "start": started_at_ms
+        }
+    })
+}
+
+pub fn build_presence_update_payload(app_id: &str, game_name: &str, started_at_ms: u64) -> Value {
+    json!({
+        "op": 3,
+        "d": {
+            "since": 0,
+            "activities": [build_ps5_activity(app_id, game_name, started_at_ms)],
+            "status": "online",
+            "afk": false
+        }
+    })
+}
+
+pub fn build_clear_presence_payload() -> Value {
+    json!({
+        "op": 3,
+        "d": {
+            "since": 0,
+            "activities": [],
+            "status": "online",
+            "afk": false
+        }
+    })
+}
+
+pub fn build_identify_payload(
+    token: &str,
+    app_id: &str,
+    game_name: &str,
+    started_at_ms: u64,
+) -> Value {
+    let presence = json!({
+        "status": "online",
+        "since": 0,
+        "activities": [build_ps5_activity(app_id, game_name, started_at_ms)],
+        "afk": false
+    });
+
+    if token.starts_with("Bot ") {
+        json!({
+            "op": 2,
+            "d": {
+                "token": token,
+                "intents": 1,
+                "properties": {
+                    "os": "Windows",
+                    "browser": "Discord Client",
+                    "device": "ps5"
+                },
+                "presence": presence
+            }
+        })
+    } else {
+        json!({
+            "op": 2,
+            "d": {
+                "token": token,
+                "capabilities": 16381,
+                "properties": {
+                    "os": "Windows",
+                    "browser": "Discord Client",
+                    "device": "ps5"
+                },
+                "presence": presence,
+                "compress": false
+            }
+        })
+    }
+}
+
+pub fn build_resume_payload(token: &str, session_id: &str, seq: Option<u64>) -> Value {
+    json!({
+        "op": 6,
+        "d": {
+            "token": token,
+            "session_id": session_id,
+            "seq": seq
+        }
+    })
+}
+
+pub fn build_heartbeat_payload(seq: Option<u64>) -> Value {
+    json!({
+        "op": 1,
+        "d": seq
+    })
+}
+
+fn format_gateway_url(base: &str) -> String {
+    if base.contains("?v=") {
+        base.to_string()
+    } else {
+        let trimmed = base.trim_end_matches('/');
+        format!("{}/?v=10&encoding=json", trimmed)
+    }
+}
+
+#[derive(Deserialize)]
+struct EnvelopeHeader {
+    op: u8,
+    #[serde(default)]
+    s: Option<u64>,
+    #[serde(default)]
+    t: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct HelloEnvelope {
+    d: HelloData,
+}
+
+#[derive(Deserialize)]
+struct HelloData {
+    heartbeat_interval: u64,
+}
+
+#[derive(Deserialize)]
+struct ReadyEnvelope {
+    d: ReadyData,
+}
+
+#[derive(Deserialize)]
+struct ReadyData {
+    session_id: String,
+    #[serde(default)]
+    resume_gateway_url: Option<String>,
+    user: ReadyUser,
+}
+
+#[derive(Deserialize)]
+struct ReadyUser {
+    username: String,
+}
+
+#[derive(Deserialize)]
+struct InvalidSessionEnvelope {
+    #[serde(default)]
+    d: bool,
+}
+
+enum SessionOutcome {
+    StoppedByUser,
+    Reconnect { delay: Duration },
+    FatalError(String),
+}
+
+async fn run_gateway_supervisor(
+    handle: AppHandle,
+    manager_session_id: u64,
+    token: String,
+    mut app_id: String,
+    mut game_name: String,
+    mut started_at_ms: u64,
+    mut control_rx: mpsc::UnboundedReceiver<GatewayCommand>,
+) {
+    let mut resume_session_id: Option<String> = None;
+    let mut resume_gateway_url: Option<String> = None;
+    let mut last_seq: Option<u64> = None;
+    let mut consecutive_failures: u32 = 0;
+
+    loop {
+        let target_url = if resume_session_id.is_some() {
+            resume_gateway_url
+                .as_deref()
+                .map(format_gateway_url)
+                .unwrap_or_else(|| DEFAULT_GATEWAY_URL.to_string())
+        } else {
+            DEFAULT_GATEWAY_URL.to_string()
+        };
+
+        let outcome = run_single_gateway_connection(
+            &handle,
+            manager_session_id,
+            &target_url,
+            &token,
+            &mut app_id,
+            &mut game_name,
+            &mut started_at_ms,
+            &mut resume_session_id,
+            &mut resume_gateway_url,
+            &mut last_seq,
+            &mut consecutive_failures,
+            &mut control_rx,
+        )
+        .await;
+
+        match outcome {
+            SessionOutcome::StoppedByUser => {
+                update_and_emit_status(&handle, manager_session_id, |st| {
+                    *st = Ps5SpoofStatus::default();
+                });
+                return;
+            }
+            SessionOutcome::FatalError(err_msg) => {
+                update_and_emit_status(&handle, manager_session_id, |st| {
+                    st.state = SpoofConnectionState::Error;
+                    st.is_active = false;
+                    st.error = Some(err_msg);
+                });
+                return;
+            }
+            SessionOutcome::Reconnect { delay } => {
+                consecutive_failures = consecutive_failures.saturating_add(1);
+                let backoff = if consecutive_failures <= 1 {
+                    delay
+                } else {
+                    Duration::from_secs((consecutive_failures as u64 * 3).min(15))
+                };
+
+                if update_and_emit_status(&handle, manager_session_id, |st| {
+                    st.state = SpoofConnectionState::Reconnecting;
+                    st.is_active = true;
+                })
+                .is_none()
+                {
+                    return;
+                }
+
+                // Wait for backoff while remaining responsive to Stop / UpdateGame commands
+                let sleep_fut = tokio::time::sleep(backoff);
+                tokio::pin!(sleep_fut);
+
+                loop {
+                    tokio::select! {
+                        _ = &mut sleep_fut => break,
+                        cmd = control_rx.recv() => {
+                            match cmd {
+                                Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start }) => {
+                                    app_id = new_id;
+                                    game_name = new_name;
+                                    started_at_ms = new_start;
+                                }
+                                Some(GatewayCommand::Stop) | None => {
+                                    update_and_emit_status(&handle, manager_session_id, |st| {
+                                        *st = Ps5SpoofStatus::default();
+                                    });
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_single_gateway_connection(
+    handle: &AppHandle,
+    manager_session_id: u64,
+    url: &str,
+    token: &str,
+    app_id: &mut String,
+    game_name: &mut String,
+    started_at_ms: &mut u64,
+    resume_session_id: &mut Option<String>,
+    resume_gateway_url: &mut Option<String>,
+    last_seq: &mut Option<u64>,
+    consecutive_failures: &mut u32,
+    control_rx: &mut mpsc::UnboundedReceiver<GatewayCommand>,
+) -> SessionOutcome {
+    let mut ws_config = WebSocketConfig::default();
+    ws_config.max_message_size = None;
+    ws_config.max_frame_size = None;
+
+    let connect_result = tokio::time::timeout(
+        Duration::from_secs(20),
+        connect_async_with_config(url, Some(ws_config), false),
+    )
+    .await;
+
+    let (ws_stream, _) = match connect_result {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(e)) => {
+            eprintln!("PS5 Gateway WebSocket connect error: {}", e);
+            if *consecutive_failures >= 4 {
+                return SessionOutcome::FatalError(format!(
+                    "Unable to reach Discord Gateway: {}",
+                    e
+                ));
+            }
+            return SessionOutcome::Reconnect {
+                delay: Duration::from_secs(2),
+            };
+        }
+        Err(_) => {
+            return SessionOutcome::Reconnect {
+                delay: Duration::from_secs(2),
+            };
+        }
+    };
+
+    let (mut write, mut read) = ws_stream.split();
+
+    // Heartbeat interval begins disabled until Opcode 10 (Hello) arrives
+    let far_future = Instant::now() + Duration::from_secs(3600);
+    let mut heartbeat_timer = tokio::time::interval_at(far_future, Duration::from_secs(3600));
+    heartbeat_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    let mut hello_received = false;
+    let mut awaiting_heartbeat_ack = false;
+
+    loop {
+        tokio::select! {
+            _ = heartbeat_timer.tick(), if hello_received => {
+                if awaiting_heartbeat_ack {
+                    // Zombie connection (no Opcode 11 ACK since previous heartbeat) -> reconnect
+                    let _ = write.close().await;
+                    return SessionOutcome::Reconnect { delay: Duration::from_secs(1) };
+                }
+                let hb = build_heartbeat_payload(*last_seq).to_string();
+                if write.send(Message::Text(hb.into())).await.is_err() {
+                    return SessionOutcome::Reconnect { delay: Duration::from_secs(2) };
+                }
+                awaiting_heartbeat_ack = true;
+            }
+
+            cmd = control_rx.recv() => {
+                match cmd {
+                    Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start }) => {
+                        *app_id = new_id;
+                        *game_name = new_name;
+                        *started_at_ms = new_start;
+                        let presence = build_presence_update_payload(app_id, game_name, *started_at_ms).to_string();
+                        if write.send(Message::Text(presence.into())).await.is_err() {
+                            return SessionOutcome::Reconnect { delay: Duration::from_secs(1) };
+                        }
+                    }
+                    Some(GatewayCommand::Stop) | None => {
+                        // Clear active PS5 presence immediately before closing socket
+                        let clear_msg = build_clear_presence_payload().to_string();
+                        let _ = write.send(Message::Text(clear_msg.into())).await;
+                        let _ = write.flush().await;
+                        let _ = write.close().await;
+                        return SessionOutcome::StoppedByUser;
+                    }
+                }
+            }
+
+            incoming = read.next() => {
+                let msg = match incoming {
+                    Some(Ok(m)) => m,
+                    Some(Err(_)) | None => {
+                        return SessionOutcome::Reconnect { delay: Duration::from_secs(2) };
+                    }
+                };
+
+                match msg {
+                    Message::Text(text) => {
+                        let text_str: &str = text.as_ref();
+                        let header: EnvelopeHeader = match serde_json::from_str(text_str) {
+                            Ok(h) => h,
+                            Err(_) => continue,
+                        };
+
+                        if let Some(seq) = header.s {
+                            *last_seq = Some(seq);
+                        }
+
+                        match header.op {
+                            // Opcode 10: Hello -> configure heartbeat timer & send Identify / Resume
+                            10 => {
+                                if let Ok(hello) = serde_json::from_str::<HelloEnvelope>(text_str) {
+                                    let interval_ms = hello.d.heartbeat_interval.max(5_000);
+                                    let first_delay = Duration::from_millis(interval_ms / 4);
+                                    heartbeat_timer = tokio::time::interval_at(
+                                        Instant::now() + first_delay,
+                                        Duration::from_millis(interval_ms),
+                                    );
+                                    heartbeat_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                                    hello_received = true;
+                                    awaiting_heartbeat_ack = false;
+
+                                    let auth_payload = if let Some(existing_sid) = resume_session_id.as_deref() {
+                                        build_resume_payload(token, existing_sid, *last_seq)
+                                    } else {
+                                        build_identify_payload(token, app_id, game_name, *started_at_ms)
+                                    };
+
+                                    if write.send(Message::Text(auth_payload.to_string().into())).await.is_err() {
+                                        return SessionOutcome::Reconnect { delay: Duration::from_secs(2) };
+                                    }
+                                }
+                            }
+
+                            // Opcode 11: Heartbeat ACK
+                            11 => {
+                                awaiting_heartbeat_ack = false;
+                            }
+
+                            // Opcode 1: Immediate Heartbeat request from Gateway
+                            1 => {
+                                let hb = build_heartbeat_payload(*last_seq).to_string();
+                                if write.send(Message::Text(hb.into())).await.is_err() {
+                                    return SessionOutcome::Reconnect { delay: Duration::from_secs(2) };
+                                }
+                            }
+
+                            // Opcode 0: Dispatch
+                            0 => {
+                                match header.t.as_deref() {
+                                    Some("READY") => {
+                                        *consecutive_failures = 0;
+                                        let mut resolved_username = None;
+                                        if let Ok(ready) = serde_json::from_str::<ReadyEnvelope>(text_str) {
+                                            *resume_session_id = Some(ready.d.session_id);
+                                            if ready.d.resume_gateway_url.is_some() {
+                                                *resume_gateway_url = ready.d.resume_gateway_url;
+                                            }
+                                            resolved_username = Some(ready.d.user.username);
+                                        }
+
+                                        let presence = build_presence_update_payload(app_id, game_name, *started_at_ms).to_string();
+                                        let _ = write.send(Message::Text(presence.into())).await;
+
+                                        if update_and_emit_status(handle, manager_session_id, |st| {
+                                            st.state = SpoofConnectionState::Connected;
+                                            st.is_active = true;
+                                            st.error = None;
+                                            if resolved_username.is_some() {
+                                                st.username = resolved_username;
+                                            }
+                                        })
+                                        .is_none()
+                                        {
+                                            let _ = write.close().await;
+                                            return SessionOutcome::StoppedByUser;
+                                        }
+                                    }
+                                    Some("RESUMED") => {
+                                        *consecutive_failures = 0;
+                                        let presence = build_presence_update_payload(app_id, game_name, *started_at_ms).to_string();
+                                        let _ = write.send(Message::Text(presence.into())).await;
+
+                                        if update_and_emit_status(handle, manager_session_id, |st| {
+                                            st.state = SpoofConnectionState::Connected;
+                                            st.is_active = true;
+                                            st.error = None;
+                                        })
+                                        .is_none()
+                                        {
+                                            let _ = write.close().await;
+                                            return SessionOutcome::StoppedByUser;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+
+                            // Opcode 7: Server requested Reconnect
+                            7 => {
+                                let _ = write.close().await;
+                                return SessionOutcome::Reconnect { delay: Duration::from_millis(500) };
+                            }
+
+                            // Opcode 9: Invalid Session
+                            9 => {
+                                let resumable = serde_json::from_str::<InvalidSessionEnvelope>(text_str)
+                                    .map(|env| env.d)
+                                    .unwrap_or(false);
+                                if !resumable {
+                                    *resume_session_id = None;
+                                    *last_seq = None;
+                                }
+                                let _ = write.close().await;
+                                return SessionOutcome::Reconnect { delay: Duration::from_secs(2) };
+                            }
+
+                            _ => {}
+                        }
+                    }
+
+                    Message::Ping(payload) => {
+                        let _ = write.send(Message::Pong(payload)).await;
+                    }
+
+                    Message::Close(close_frame) => {
+                        if let Some(frame) = close_frame {
+                            let code: u16 = frame.code.into();
+                            match code {
+                                4004 => {
+                                    return SessionOutcome::FatalError(
+                                        "Authentication failed (4004): Invalid Discord User Token. Please verify your token in Settings.".to_string(),
+                                    );
+                                }
+                                4010..=4014 => {
+                                    return SessionOutcome::FatalError(format!(
+                                        "Discord Gateway rejected session ({}): {}",
+                                        code, frame.reason
+                                    ));
+                                }
+                                _ => {}
+                            }
+                        }
+                        return SessionOutcome::Reconnect { delay: Duration::from_secs(2) };
+                    }
+
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_and_mask_token() {
+        assert_eq!(normalize_token("  \"abc123def456ghi\" \n"), "abc123def456ghi");
+        assert_eq!(mask_token("abc123def456ghi"), "abc1••••••••6ghi");
+        assert_eq!(mask_token("short"), "••••••••");
+        assert_eq!(mask_token("   "), "");
+    }
+
+    #[test]
+    fn test_ps5_presence_update_payload_structure() {
+        let payload = build_presence_update_payload("356875221078245376", "Overwatch", 1_765_006_800_000);
+        assert_eq!(payload["op"], 3);
+        assert_eq!(payload["d"]["status"], "online");
+        assert_eq!(payload["d"]["afk"], false);
+
+        let activity = &payload["d"]["activities"][0];
+        assert_eq!(activity["name"], "Overwatch");
+        assert_eq!(activity["type"], 0);
+        assert_eq!(activity["application_id"], "356875221078245376");
+        assert_eq!(activity["platform"], "ps5");
+        assert_eq!(activity["timestamps"]["start"], 1_765_006_800_000u64);
+    }
+
+    #[test]
+    fn test_identify_and_clear_payloads() {
+        let identify = build_identify_payload("user_token_example_12345", "123456789", "Astro Bot", 1_700_000_000_000);
+        assert_eq!(identify["op"], 2);
+        assert_eq!(identify["d"]["capabilities"], 16381);
+        assert_eq!(identify["d"]["properties"]["device"], "ps5");
+        assert_eq!(identify["d"]["presence"]["activities"][0]["platform"], "ps5");
+
+        let clear = build_clear_presence_payload();
+        assert_eq!(clear["op"], 3);
+        assert_eq!(clear["d"]["activities"].as_array().unwrap().len(), 0);
+    }
+}

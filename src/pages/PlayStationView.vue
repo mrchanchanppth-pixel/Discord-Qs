@@ -1,0 +1,964 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { onClickOutside, refDebounced, useIntervalFn } from '@vueuse/core';
+import { useFuse } from '@vueuse/integrations/useFuse';
+import type { UseFuseOptions } from '@vueuse/integrations';
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import Fuse from 'fuse.js';
+import IconVerified from '@/components/IconVerified.vue';
+import { useGlobalState } from '@/composables/app-state';
+import { useFetchGameList } from '@/composables/fetch-gamelist';
+import type { Game, Ps5SpoofStatus } from '@/types/types';
+import { randomString } from '@/utils/random-string';
+
+const SAVED_PS5_GAMES_KEY = 'dqc-ps5-games-v1';
+
+const { gameDB, fetchGameList, isLoadingGH, isLoadingDiscord, isLoadingBundled } =
+  useFetchGameList();
+
+const {
+  settings,
+  hasDiscordToken,
+  openSettings,
+  refreshTokenStatus,
+  addLog,
+} = useGlobalState();
+
+const isFetchingAny = computed(
+  () => isLoadingGH.value || isLoadingDiscord.value || isLoadingBundled.value
+);
+
+function isTauriEnvironment(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+// Search & Custom App ID state
+const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef');
+const searchContainerRef = useTemplateRef<HTMLElement>('searchContainerRef');
+const searchQuery = shallowRef('');
+const debouncedQuery = refDebounced(searchQuery, 200);
+const searchResultsIsOpen = ref(false);
+const isOnSearchResults = ref(false);
+
+const showCustomIdForm = ref(false);
+const customGameName = ref('');
+const customAppId = ref('');
+const customFormError = ref<string | null>(null);
+
+onClickOutside(searchContainerRef, () => {
+  searchResultsIsOpen.value = false;
+});
+
+const COPYRIGHT_SYMBOL = '\u00A9';
+const TRADEMARK_SYMBOL = '\u2122';
+const REGISTERED_SYMBOL = '\u00AE';
+const ignoredSymbolsRegex = new RegExp(
+  `[${[COPYRIGHT_SYMBOL, TRADEMARK_SYMBOL, REGISTERED_SYMBOL].join('')}]`,
+  'g'
+);
+
+const fuseOptions = computed<UseFuseOptions<Game>>(() => ({
+  fuseOptions: {
+    keys: [
+      { name: 'name', weight: 0.65 },
+      { name: 'aliases', weight: 0.25 },
+      { name: 'id', weight: 0.1 },
+    ],
+    getFn: (obj: unknown, keyPath: string[] | string) => {
+      const value = Fuse.config.getFn(obj, keyPath);
+      return typeof value === 'string' ? value.replace(ignoredSymbolsRegex, '') : value;
+    },
+    isCaseSensitive: false,
+    threshold: 0.42,
+    includeScore: true,
+    includeMatches: false,
+  },
+  resultLimit: 24,
+  matchAllWhenSearchEmpty: false,
+}));
+
+const { results: rawSearchResults } = useFuse(debouncedQuery, gameDB, fuseOptions);
+
+function hasPlayStationSku(game: Game): boolean {
+  return (
+    game.third_party_skus?.some(
+      (sku) => sku.distributor?.toLowerCase() === 'playstation'
+    ) ?? false
+  );
+}
+
+const searchResults = computed(() => {
+  const q = debouncedQuery.value.trim();
+  if (!q) return [];
+
+  // Also check exact Application ID match in official DB
+  const exactIdMatch = /^\d{10,22}$/.test(q)
+    ? gameDB.value.find((g) => g.id === q)
+    : undefined;
+
+  const list = [...rawSearchResults.value].sort((a, b) => {
+    const scoreDiff = (a.score ?? 1) - (b.score ?? 1);
+    // Keep very close matches sorted with PlayStation SKU titles slightly favored
+    if (Math.abs(scoreDiff) < 0.08) {
+      const aPs = hasPlayStationSku(a.item) ? 0 : 1;
+      const bPs = hasPlayStationSku(b.item) ? 0 : 1;
+      if (aPs !== bPs) return aPs - bPs;
+    }
+    return scoreDiff;
+  });
+
+  if (exactIdMatch && !list.some((r) => r.item.id === exactIdMatch.id)) {
+    list.unshift({ item: exactIdMatch, refIndex: 0, score: 0 });
+  }
+
+  return list.slice(0, 12);
+});
+
+const isNumericSearchQuery = computed(() => /^\d{15,22}$/.test(searchQuery.value.trim()));
+
+// Pinned PS5 Games List
+const ps5Games = ref<Game[]>([]);
+const selectedGameUid = ref<string | null>(null);
+
+const selectedGame = computed(() => {
+  if (!selectedGameUid.value) return null;
+  return ps5Games.value.find((g) => g.uid === selectedGameUid.value) || null;
+});
+
+function syncPersistedPs5Games() {
+  if (typeof localStorage === 'undefined') return;
+  if (!settings.value.persistGames) {
+    localStorage.removeItem(SAVED_PS5_GAMES_KEY);
+    return;
+  }
+  try {
+    localStorage.setItem(SAVED_PS5_GAMES_KEY, JSON.stringify(ps5Games.value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+watch(
+  () => settings.value.persistGames,
+  () => {
+    syncPersistedPs5Games();
+  }
+);
+
+function isGamePinned(appId: string): boolean {
+  return ps5Games.value.some((g) => g.id === appId);
+}
+
+function focusSearch() {
+  searchInputRef.value?.focus();
+  searchResultsIsOpen.value = true;
+}
+
+function clearSearch() {
+  searchQuery.value = '';
+  searchInputRef.value?.focus();
+  searchResultsIsOpen.value = true;
+}
+
+function handleSearchBlur() {
+  setTimeout(() => {
+    if (!isOnSearchResults.value) {
+      searchResultsIsOpen.value = false;
+    }
+    isOnSearchResults.value = false;
+  }, 180);
+}
+
+function handleSearchKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    if (searchQuery.value) {
+      searchQuery.value = '';
+    } else {
+      searchResultsIsOpen.value = false;
+      searchInputRef.value?.blur();
+    }
+  }
+}
+
+function pinGame(game: Game) {
+  const existing = ps5Games.value.find((g) => g.id === game.id);
+  if (existing) {
+    if (settings.value.autoSelectOnAdd || !selectedGameUid.value) {
+      selectedGameUid.value = existing.uid ?? null;
+    }
+    searchResultsIsOpen.value = false;
+    return;
+  }
+
+  const entry: Game = {
+    uid: randomString(),
+    id: game.id,
+    name: game.name,
+    executables: game.executables || [],
+    aliases: game.aliases || [],
+    third_party_skus: game.third_party_skus || [],
+    is_custom: game.is_custom ?? false,
+  };
+  ps5Games.value.push(entry);
+
+  if (settings.value.autoSelectOnAdd || !selectedGameUid.value) {
+    selectedGameUid.value = entry.uid ?? null;
+  }
+
+  syncPersistedPs5Games();
+  searchResultsIsOpen.value = false;
+}
+
+function openCustomFormWithId(prefillId?: string) {
+  showCustomIdForm.value = true;
+  customFormError.value = null;
+  if (prefillId) {
+    customAppId.value = prefillId;
+  }
+  searchResultsIsOpen.value = false;
+}
+
+function handleAddCustomGame() {
+  customFormError.value = null;
+  const cleanName = customGameName.value.trim();
+  const cleanId = customAppId.value.trim();
+
+  if (!cleanName) {
+    customFormError.value = 'Enter a display name for the game.';
+    return;
+  }
+  if (!/^\d{10,22}$/.test(cleanId)) {
+    customFormError.value = 'Enter a valid numeric Discord Application ID (10–22 digits).';
+    return;
+  }
+
+  pinGame({
+    id: cleanId,
+    name: cleanName,
+    executables: [],
+    is_custom: true,
+  });
+
+  customGameName.value = '';
+  customAppId.value = '';
+  showCustomIdForm.value = false;
+}
+
+function removePs5Game(game: Game) {
+  if (isGameActivelySpoofing(game)) return;
+  const uid = game.uid;
+  ps5Games.value = ps5Games.value.filter((g) => g.uid !== uid);
+  if (selectedGameUid.value === uid) {
+    selectedGameUid.value = ps5Games.value[0]?.uid ?? null;
+  }
+  syncPersistedPs5Games();
+}
+
+function selectPs5Game(game: Game) {
+  selectedGameUid.value = game.uid ?? null;
+  searchResultsIsOpen.value = false;
+}
+
+// PS5 Gateway Spoof Status & Controls
+const spoofStatus = ref<Ps5SpoofStatus>({
+  state: 'disconnected',
+  is_active: false,
+  app_id: null,
+  game_name: null,
+  started_at_ms: null,
+  username: null,
+  error: null,
+});
+
+const actionError = ref<string | null>(null);
+const isSubmittingAction = ref(false);
+const nowMs = ref(Date.now());
+
+useIntervalFn(() => {
+  if (spoofStatus.value.is_active && spoofStatus.value.started_at_ms) {
+    nowMs.value = Date.now();
+  }
+}, 1000);
+
+const formattedElapsedTime = computed(() => {
+  if (!spoofStatus.value.is_active || !spoofStatus.value.started_at_ms) {
+    return '00:00:00';
+  }
+  const diffSec = Math.max(0, Math.floor((nowMs.value - spoofStatus.value.started_at_ms) / 1000));
+  const hrs = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
+});
+
+function isGameActivelySpoofing(game: Game | null): boolean {
+  if (!game || !spoofStatus.value.is_active) return false;
+  return spoofStatus.value.app_id === game.id;
+}
+
+async function handleToggleSpoof(game: Game | null) {
+  if (!game) return;
+  actionError.value = null;
+
+  if (isGameActivelySpoofing(game)) {
+    await handleStopSpoof();
+    return;
+  }
+
+  await refreshTokenStatus();
+  if (!hasDiscordToken.value) {
+    actionError.value =
+      'No Discord User Token saved. Click "Set Token in Settings" to configure your token first.';
+    return;
+  }
+
+  isSubmittingAction.value = true;
+  try {
+    if (isTauriEnvironment()) {
+      const updated = await invoke<Ps5SpoofStatus>('start_ps5_spoof', {
+        app_id: game.id,
+        game_name: game.name,
+      });
+      spoofStatus.value = updated;
+      nowMs.value = Date.now();
+      addLog('info', `Started PS5 Gateway spoof for ${game.name} (${game.id})`);
+    } else {
+      // Browser preview simulation outside Tauri runtime
+      spoofStatus.value = {
+        state: 'connected',
+        is_active: true,
+        app_id: game.id,
+        game_name: game.name,
+        started_at_ms: Date.now(),
+        username: 'preview_user',
+        error: null,
+      };
+      nowMs.value = Date.now();
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    actionError.value = msg;
+    addLog('error', `PS5 Spoof failed: ${msg}`);
+  } finally {
+    isSubmittingAction.value = false;
+  }
+}
+
+async function handleStopSpoof() {
+  actionError.value = null;
+  isSubmittingAction.value = true;
+  try {
+    if (isTauriEnvironment()) {
+      const stopped = await invoke<Ps5SpoofStatus>('stop_ps5_spoof');
+      spoofStatus.value = stopped;
+      addLog('info', 'Stopped PS5 Gateway spoof');
+    } else {
+      spoofStatus.value = {
+        state: 'disconnected',
+        is_active: false,
+        app_id: null,
+        game_name: null,
+        started_at_ms: null,
+        username: null,
+        error: null,
+      };
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    actionError.value = msg;
+  } finally {
+    isSubmittingAction.value = false;
+  }
+}
+
+let unlistenSpoofStatus: UnlistenFn | null = null;
+
+onMounted(async () => {
+  // Hydrate pinned PS5 games
+  if (settings.value.persistGames && typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(SAVED_PS5_GAMES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          ps5Games.value = parsed.map((g: Game) => ({
+            ...g,
+            uid: g.uid || randomString(),
+          }));
+          selectedGameUid.value = ps5Games.value[0]?.uid ?? null;
+        }
+      }
+    } catch {
+      // Ignore invalid JSON
+    }
+  }
+
+  await refreshTokenStatus();
+
+  if (isTauriEnvironment()) {
+    try {
+      const current = await invoke<Ps5SpoofStatus>('get_ps5_spoof_status');
+      spoofStatus.value = current;
+      nowMs.value = Date.now();
+    } catch {
+      // Ignore if unavailable
+    }
+
+    try {
+      unlistenSpoofStatus = await listen<Ps5SpoofStatus>('ps5_spoof_status', (event) => {
+        spoofStatus.value = event.payload;
+        nowMs.value = Date.now();
+        if (event.payload.state === 'error' && event.payload.error) {
+          addLog('error', `PS5 Gateway: ${event.payload.error}`);
+        } else if (event.payload.state === 'connected') {
+          addLog(
+            'info',
+            `PS5 Gateway connected${event.payload.username ? ` as @${event.payload.username}` : ''}`
+          );
+        }
+      });
+    } catch {
+      // Ignore listener setup outside Tauri shell
+    }
+  }
+});
+
+onUnmounted(() => {
+  if (unlistenSpoofStatus) {
+    unlistenSpoofStatus();
+    unlistenSpoofStatus = null;
+  }
+});
+</script>
+
+<template>
+  <div class="max-w-5xl mx-auto px-5 py-5">
+    <!-- Two-Column Layout Mirroring HomeView -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start relative">
+      <!-- Left Column: Search + Custom App ID + Pinned PS5 Games -->
+      <section
+        aria-labelledby="ps5-games-heading"
+        class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs"
+      >
+        <!-- Panel Header -->
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <h2 id="ps5-games-heading" class="text-base font-semibold text-slate-900 dark:text-slate-100">
+              PS5 Games
+            </h2>
+            <span
+              v-if="ps5Games.length > 0"
+              class="inline-flex items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300"
+            >
+              {{ ps5Games.length }}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors"
+            :class="
+              showCustomIdForm
+                ? 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200'
+                : 'bg-blue-600 hover:bg-blue-500 text-white shadow-2xs'
+            "
+            @click="showCustomIdForm = !showCustomIdForm"
+          >
+            <span>{{ showCustomIdForm ? 'Close Custom ID' : '+ Custom ID' }}</span>
+          </button>
+        </div>
+
+        <!-- Search Official Discord Database -->
+        <div ref="searchContainerRef" class="relative mb-3">
+          <div class="relative flex items-center">
+            <svg
+              class="pointer-events-none absolute left-3 h-4 w-4 text-slate-400 dark:text-slate-500"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fill-rule="evenodd"
+                d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z"
+                clip-rule="evenodd"
+              />
+            </svg>
+
+            <input
+              ref="searchInputRef"
+              v-model="searchQuery"
+              type="text"
+              aria-label="Search Discord game database for PS5 spoofing"
+              placeholder="Search Discord games or paste App ID..."
+              class="w-full h-10 pl-9 pr-24 text-sm bg-slate-50 dark:bg-slate-950/70 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300/90 dark:border-slate-700/90 rounded-lg transition-colors focus:border-blue-500 dark:focus:border-blue-400"
+              @focus="searchResultsIsOpen = true"
+              @blur="handleSearchBlur"
+              @keydown="handleSearchKeydown"
+            />
+
+            <div class="absolute right-1.5 flex items-center gap-1">
+              <button
+                v-if="searchQuery.length > 0"
+                type="button"
+                aria-label="Clear PS5 game search"
+                class="rounded-md p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition-colors"
+                @mousedown.prevent="clearSearch"
+              >
+                <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path
+                    d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"
+                  />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                :disabled="isFetchingAny"
+                title="Refresh official Discord game database"
+                class="inline-flex items-center gap-1 rounded-md bg-slate-200/70 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-60"
+                @click="fetchGameList()"
+              >
+                <svg
+                  class="h-3 w-3 text-slate-500 dark:text-slate-400"
+                  :class="{ 'animate-spin': isFetchingAny }"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    fill-rule="evenodd"
+                    d="M15.312 11.424a5.5 5.5 0 01-9.201 2.466l-.312-.311h2.433a.75.75 0 000-1.5H3.989a.75.75 0 00-.75.75v4.242a.75.75 0 001.5 0v-2.43l.31.31a7 7 0 0011.712-3.138.75.75 0 00-1.449-.39zm1.23-3.723a.75.75 0 00.219-.53V2.929a.75.75 0 00-1.5 0V5.36l-.31-.31A7 7 0 003.239 8.188a.75.75 0 101.448.389A5.5 5.5 0 0113.89 6.11l.311.31h-2.432a.75.75 0 000 1.5h4.243a.75.75 0 00.53-.219z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+                <span>Sync</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Search Results Dropdown -->
+          <div
+            v-if="searchResultsIsOpen"
+            class="absolute z-40 mt-1.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl max-h-72 overflow-y-auto"
+            @mousedown="isOnSearchResults = true"
+          >
+            <div v-if="searchResults.length > 0" class="divide-y divide-slate-100 dark:divide-slate-800">
+              <div
+                v-for="entry in searchResults"
+                :key="entry.item.id"
+                class="px-3 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
+              >
+                <div class="flex items-center justify-between gap-2.5">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {{ entry.item.name }}
+                      </span>
+                      <span
+                        v-if="hasPlayStationSku(entry.item)"
+                        class="inline-flex items-center rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 ring-1 ring-inset ring-blue-500/30 px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+                      >
+                        PS5 / PSN
+                      </span>
+                    </div>
+                    <div class="mt-0.5 font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                      ID: {{ entry.item.id }}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="shrink-0 inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+                    :class="
+                      isGamePinned(entry.item.id)
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
+                        : 'bg-blue-600 hover:bg-blue-500 text-white shadow-2xs'
+                    "
+                    @mousedown.prevent
+                    @click="pinGame(entry.item)"
+                  >
+                    <span v-if="isGamePinned(entry.item.id)">✓ Added</span>
+                    <template v-else>
+                      <span class="text-sm leading-none">+</span>
+                      <span>Add</span>
+                    </template>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Empty / Custom ID Quick Fallback -->
+            <div v-else class="px-3.5 py-4 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+              <template v-if="searchQuery.trim().length > 0">
+                <p>
+                  No official game matched
+                  <span class="font-medium text-slate-700 dark:text-slate-200">"{{ searchQuery }}"</span>.
+                </p>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 dark:text-blue-300 px-3 py-1.5 text-xs font-semibold transition-colors"
+                  @mousedown.prevent
+                  @click="openCustomFormWithId(isNumericSearchQuery ? searchQuery.trim() : undefined)"
+                >
+                  + Add as Custom Application ID
+                </button>
+              </template>
+              <template v-else>
+                <p>
+                  Search {{ gameDB.length.toLocaleString() }} Discord games by title, or use
+                  <strong class="text-blue-600 dark:text-blue-400">+ Custom ID</strong>.
+                </p>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <!-- Custom Game / Application ID Direct Input Form -->
+        <Transition
+          enter-active-class="transition duration-150 ease-out"
+          enter-from-class="opacity-0 -translate-y-1"
+          enter-to-class="opacity-100 translate-y-0"
+          leave-active-class="transition duration-120 ease-in"
+          leave-from-class="opacity-100"
+          leave-to-class="opacity-0"
+        >
+          <form
+            v-if="showCustomIdForm"
+            class="mb-3 rounded-lg border border-blue-500/25 bg-blue-50/40 dark:bg-blue-950/20 p-3 space-y-2.5"
+            @submit.prevent="handleAddCustomGame"
+          >
+            <div class="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Add Custom PS5 Game / Application ID
+            </div>
+
+            <div class="space-y-2">
+              <div>
+                <label for="custom-ps5-name" class="sr-only">Custom Game Name</label>
+                <input
+                  id="custom-ps5-name"
+                  v-model="customGameName"
+                  type="text"
+                  placeholder="Game Name (e.g. Astro Bot)"
+                  class="w-full h-9 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg"
+                />
+              </div>
+              <div>
+                <label for="custom-ps5-appid" class="sr-only">Discord Application ID</label>
+                <input
+                  id="custom-ps5-appid"
+                  v-model="customAppId"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder="Application ID (e.g. 356875221078245376)"
+                  class="w-full h-9 px-2.5 font-mono text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <p v-if="customFormError" class="text-xs text-rose-600 dark:text-rose-400">
+              {{ customFormError }}
+            </p>
+
+            <div class="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                class="rounded-lg px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                @click="showCustomIdForm = false"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors"
+              >
+                + Pin Game
+              </button>
+            </div>
+          </form>
+        </Transition>
+
+        <!-- Empty Pinned List -->
+        <div
+          v-if="ps5Games.length === 0"
+          class="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 px-4 py-7 text-center"
+        >
+          <p class="text-sm font-medium text-slate-700 dark:text-slate-300">No PS5 games pinned yet</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            Search the official game database above or enter a custom Application ID.
+          </p>
+          <div class="mt-3 flex items-center justify-center gap-2 flex-wrap">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 dark:text-blue-300 px-3 py-1.5 text-xs font-semibold transition-colors"
+              @click="focusSearch()"
+            >
+              + Search Official Games
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 px-3 py-1.5 text-xs font-medium transition-colors"
+              @click="openCustomFormWithId()"
+            >
+              Custom App ID
+            </button>
+          </div>
+        </div>
+
+        <!-- Pinned PS5 Games List -->
+        <div v-else class="space-y-2 max-h-[54vh] overflow-y-auto pr-0.5">
+          <div
+            v-for="game in ps5Games"
+            :key="game.uid || game.id"
+            role="button"
+            tabindex="0"
+            class="rounded-lg border p-3 transition-all duration-150"
+            :class="
+              selectedGame?.uid === game.uid
+                ? 'border-blue-500/70 bg-blue-50/50 dark:border-blue-400/60 dark:bg-blue-500/10 ring-1 ring-blue-500/20'
+                : 'border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+            "
+            @click="selectPs5Game(game)"
+            @keydown.enter.self="selectPs5Game(game)"
+            @keydown.space.prevent.self="selectPs5Game(game)"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {{ game.name }}
+                </span>
+                <span
+                  v-if="!game.is_custom"
+                  class="relative inline-flex items-center shrink-0"
+                  title="Discord Verified"
+                >
+                  <span
+                    class="w-2 h-2 bg-white absolute rounded-full"
+                    style="left: 50%; top: 50%; transform: translate(-50%, -50%)"
+                  />
+                  <IconVerified class="w-4.5 h-4.5 text-blue-500 dark:text-blue-400 relative" />
+                </span>
+              </div>
+
+              <button
+                v-if="!isGameActivelySpoofing(game)"
+                type="button"
+                class="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:text-rose-400 dark:hover:bg-rose-500/10 transition-colors"
+                @click.stop="removePs5Game(game)"
+              >
+                Remove
+              </button>
+            </div>
+
+            <div class="mt-2 flex items-center gap-2 flex-wrap">
+              <span class="inline-flex items-center rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 ring-1 ring-inset ring-blue-500/30 px-1.5 py-0.5 text-[11px] font-semibold leading-none">
+                PS5
+              </span>
+              <span
+                v-if="game.is_custom"
+                class="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1.5 py-0.5 text-[11px] font-medium leading-none"
+              >
+                Custom ID
+              </span>
+              <span class="font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                #{{ game.id }}
+              </span>
+
+              <span
+                v-if="isGameActivelySpoofing(game)"
+                class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 text-[11px] font-semibold leading-none"
+              >
+                <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Playing on PS5
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: PS5 Spoof Control Panel (Game Actions) -->
+      <section
+        aria-labelledby="ps5-actions-heading"
+        class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs md:sticky md:top-4 space-y-4"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <h2 id="ps5-actions-heading" class="text-base font-semibold text-slate-900 dark:text-slate-100">
+            Game Actions
+          </h2>
+          <span class="inline-flex items-center gap-1.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 ring-1 ring-inset ring-blue-500/30 px-2.5 py-0.5 text-xs font-semibold">
+            PlayStation 5
+          </span>
+        </div>
+
+        <!-- Token Readiness Prompt if Token Not Set -->
+        <div
+          v-if="!hasDiscordToken"
+          class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 flex items-center justify-between gap-3"
+        >
+          <div class="text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+            <strong class="font-semibold">Discord User Token not set.</strong> Save your token in Settings to authenticate with Discord Gateway.
+          </div>
+          <button
+            type="button"
+            class="shrink-0 rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors"
+            @click="openSettings()"
+          >
+            Set Token in Settings
+          </button>
+        </div>
+
+        <!-- Empty Game Selection -->
+        <div
+          v-if="!selectedGame"
+          class="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 px-4 py-6 text-center text-sm text-slate-500 dark:text-slate-400"
+        >
+          Select or pin a game on the left to start PlayStation 5 status spoofing.
+        </div>
+
+        <!-- Selected Game Details & Primary Start / Stop Spoof Button -->
+        <div v-else class="space-y-3.5">
+          <div class="rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Selected Title</div>
+                <div class="text-base font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                  {{ selectedGame.name }}
+                </div>
+              </div>
+              <span
+                class="shrink-0 inline-flex items-center rounded-md bg-blue-500/15 text-blue-700 dark:text-blue-300 ring-1 ring-inset ring-blue-500/30 px-2 py-0.5 text-xs font-semibold"
+              >
+                platform: ps5
+              </span>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800/80 text-xs">
+              <span class="text-slate-500 dark:text-slate-400">Application ID</span>
+              <span class="font-mono font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-md px-2 py-0.5 select-all">
+                {{ selectedGame.id }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Action / Validation Error Banner -->
+          <div
+            v-if="actionError || (spoofStatus.state === 'error' && spoofStatus.error)"
+            class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+          >
+            {{ actionError || spoofStatus.error }}
+          </div>
+
+          <!-- Prominent Start PS5 Spoof / Stop Spoof Toggle Button -->
+          <button
+            type="button"
+            :disabled="isSubmittingAction"
+            class="w-full h-11 rounded-xl px-4 text-sm font-semibold text-white shadow-xs transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-60"
+            :class="
+              isGameActivelySpoofing(selectedGame)
+                ? 'bg-rose-600 hover:bg-rose-500'
+                : 'bg-blue-600 hover:bg-blue-500'
+            "
+            @click="handleToggleSpoof(selectedGame)"
+          >
+            <template v-if="isGameActivelySpoofing(selectedGame)">
+              <span class="h-2 w-2 rounded-xs bg-white" />
+              <span>Stop Spoof</span>
+            </template>
+            <template v-else>
+              <svg
+                class="h-4.5 w-4.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M6 11h4M8 9v4" />
+                <circle cx="15.5" cy="10.5" r="1" fill="currentColor" stroke="none" />
+                <circle cx="17.5" cy="12.5" r="1" fill="currentColor" stroke="none" />
+                <path d="M7.5 6.5h9a4.5 4.5 0 0 1 4.4 5.4l-.8 3.9a2.7 2.7 0 0 1-4.6 1.3l-1.6-1.6a1.5 1.5 0 0 0-1.1-.5h-1.6a1.5 1.5 0 0 0-1.1.5l-1.6 1.6a2.7 2.7 0 0 1-4.6-1.3l-.8-3.9A4.5 4.5 0 0 1 7.5 6.5Z" />
+              </svg>
+              <span>Start PS5 Spoof</span>
+            </template>
+          </button>
+        </div>
+
+        <!-- Live Gateway Connection Status Panel -->
+        <div class="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Gateway Status
+            </span>
+
+            <span
+              class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+              :class="{
+                'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300': spoofStatus.state === 'connected',
+                'bg-blue-500/15 text-blue-700 dark:text-blue-300': spoofStatus.state === 'connecting',
+                'bg-amber-500/15 text-amber-700 dark:text-amber-300': spoofStatus.state === 'reconnecting',
+                'bg-rose-500/15 text-rose-700 dark:text-rose-300': spoofStatus.state === 'error',
+                'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400': spoofStatus.state === 'disconnected',
+              }"
+            >
+              <span
+                class="h-1.5 w-1.5 rounded-full"
+                :class="{
+                  'bg-emerald-500 animate-pulse': spoofStatus.state === 'connected',
+                  'bg-blue-500 animate-pulse': spoofStatus.state === 'connecting',
+                  'bg-amber-500 animate-pulse': spoofStatus.state === 'reconnecting',
+                  'bg-rose-500': spoofStatus.state === 'error',
+                  'bg-slate-400 dark:bg-slate-500': spoofStatus.state === 'disconnected',
+                }"
+              />
+              <template v-if="spoofStatus.state === 'connected'">Connected to Gateway</template>
+              <template v-else-if="spoofStatus.state === 'connecting'">Connecting...</template>
+              <template v-else-if="spoofStatus.state === 'reconnecting'">Reconnecting...</template>
+              <template v-else-if="spoofStatus.state === 'error'">Gateway Error</template>
+              <template v-else>Disconnected</template>
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 pt-1 text-xs">
+            <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+              <div class="text-[11px] text-slate-400 dark:text-slate-500">Elapsed Time</div>
+              <div class="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                {{ formattedElapsedTime }}
+              </div>
+            </div>
+
+            <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 px-2.5 py-2 min-w-0">
+              <div class="text-[11px] text-slate-400 dark:text-slate-500">Active Session</div>
+              <div class="text-xs font-medium text-slate-800 dark:text-slate-200 truncate mt-0.5">
+                <template v-if="spoofStatus.is_active && spoofStatus.game_name">
+                  {{ spoofStatus.game_name }}
+                </template>
+                <template v-else>Idle</template>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-if="spoofStatus.is_active && spoofStatus.username"
+            class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-0.5"
+          >
+            <span>Authenticated as <strong class="text-slate-700 dark:text-slate-200">@{{ spoofStatus.username }}</strong></span>
+            <button
+              v-if="!selectedGame || selectedGame.id !== spoofStatus.app_id"
+              type="button"
+              class="text-rose-600 dark:text-rose-400 font-semibold hover:underline"
+              @click="handleStopSpoof()"
+            >
+              Stop Spoof
+            </button>
+          </div>
+
+          <p class="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
+            Connects directly to Discord Gateway as PlayStation 5 — no GPU or local Discord app required.
+          </p>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
