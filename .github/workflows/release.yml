@@ -7,18 +7,10 @@ on:
       - master
     tags:
       - 'v*'
-  release:
-    types:
-      - published
   workflow_dispatch:
     inputs:
-      publish_release:
-        description: 'Create/update a GitHub Release with downloadable .zip and .exe'
-        required: false
-        default: true
-        type: boolean
       release_tag:
-        description: 'Release tag name when publishing via manual dispatch'
+        description: 'Release tag name (e.g. v1.0.0)'
         required: false
         default: 'v1.0.0'
         type: string
@@ -31,8 +23,10 @@ env:
 
 jobs:
   build-windows:
-    name: Build Windows x64 (.exe & .zip)
+    name: Build & Publish Windows Release (.exe & .zip)
     runs-on: windows-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -127,28 +121,34 @@ jobs:
             release-dist/Discord-Qs-Setup-x64.exe
             release-dist/discord-qs.exe
 
-      - name: Determine Release Tag
+      - name: Determine Release Tag & Sync Tag Reference
         id: release_meta
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         shell: pwsh
         run: |
-          if ("${{ github.event_name }}" -eq "release") {
-            $tag = "${{ github.event.release.tag_name }}"
-          } elseif ("${{ github.ref }}".StartsWith("refs/tags/")) {
+          if ("${{ github.ref }}".StartsWith("refs/tags/")) {
             $tag = "${{ github.ref_name }}"
           } else {
             $tag = "${{ inputs.release_tag }}"
             if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v1.0.0" }
+            git push origin "HEAD:refs/tags/$tag" --force
           }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Publish GitHub Release Assets
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+      - name: Publish Public GitHub Release (.zip & .exe)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: Discord Quest & PS5 Presence Manager ${{ steps.release_meta.outputs.tag }}
+          body: |
+            ### Windows 10 / 11 (x64) Downloads
+            - **Portable `.zip` (Recommended):** Download **`Discord-Qs-win-x64.zip`**, extract the entire folder to a writable location (e.g. `Desktop\Discord-Qs`), and launch **`discord-qs.exe`**.
+            - **Windows Setup Installer:** Download and run **`Discord-Qs-Setup-x64.exe`**.
+          draft: false
+          prerelease: false
+          make_latest: true
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-dist/Discord-Qs-win-x64.zip
             release-dist/Discord-Qs-Setup-x64.exe

@@ -7,8 +7,8 @@
     <a href="https://github.com/mrchanchanppth-pixel/Discord-Qs/actions/workflows/release.yml">
       <img src="https://img.shields.io/github/actions/workflow/status/mrchanchanppth-pixel/Discord-Qs/release.yml?style=flat-square&label=Windows%20Build" alt="Windows Build Status" />
     </a>
-    <a href="https://github.com/mrchanchanppth-pixel/Discord-Qs/releases">
-      <img src="https://img.shields.io/github/v/release/mrchanchanppth-pixel/Discord-Qs?include_prereleases&style=flat-square&label=Latest%20Release" alt="Latest Release" />
+    <a href="https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest">
+      <img src="https://img.shields.io/github/v/release/mrchanchanppth-pixel/Discord-Qs?style=flat-square&label=Latest%20Release" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D4?style=flat-square" alt="Platform Windows 10/11" />
     <a href="./LICENSE">
@@ -51,7 +51,7 @@ Save your Discord User Token with Show/Hide masking and customize dark mode, `wi
 
 ## Quick Start Guide
 
-1. Go to the [**Releases**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases) page and download **`Discord-Qs-win-x64.zip`** (portable archive) or **`Discord-Qs-Setup-x64.exe`** (installer).
+1. Go to the [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page (`https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest`) and download **[`Discord-Qs-win-x64.zip`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/Discord-Qs-win-x64.zip)** (portable archive) or **[`Discord-Qs-Setup-x64.exe`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/Discord-Qs-Setup-x64.exe)** (installer).
 2. If using the portable `.zip`, extract the **entire folder** to a standard writable location such as `Desktop\Discord-Qs` or `Documents\Discord-Qs`:
    ```text
    Discord-Qs-win-x64/
@@ -144,7 +144,7 @@ Compiled artifacts are output to `src-tauri/target/release/discord-qs.exe` and `
 
 ## Automated GitHub Releases
 
-Pushing to `main`, pushing a `v*` tag (e.g., `git tag v1.0.0 && git push --tags`), or triggering **Build & Release Windows (.exe + .zip)** manually from the GitHub Actions tab runs [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `discord-qs.exe`, package `Discord-Qs-win-x64.zip` and `Discord-Qs-Setup-x64.exe`, and attach them as downloadable artifacts and GitHub Release assets.
+Every push to `main`, any `v*` tag push (e.g., `git tag v1.0.1 && git push --tags`), or manual run of **Build & Release Windows (.exe + .zip)** executes [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `discord-qs.exe`, package `Discord-Qs-win-x64.zip` and `Discord-Qs-Setup-x64.exe`, and publish them directly to the public [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page.
 
 ---
 
