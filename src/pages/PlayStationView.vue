@@ -198,6 +198,8 @@ function pinGame(game: Game) {
     executables: game.executables || [],
     aliases: game.aliases || [],
     third_party_skus: game.third_party_skus || [],
+    cover_image_hash: game.cover_image_hash,
+    icon_hash: game.icon_hash,
     is_custom: game.is_custom ?? false,
   };
   ps5Games.value.push(entry);
@@ -297,6 +299,56 @@ function isGameActivelySpoofing(game: Game | null): boolean {
   return spoofStatus.value.app_id === game.id;
 }
 
+const gatewayBadge = computed(() => {
+  switch (spoofStatus.value.state) {
+    case 'connected':
+      return {
+        label: 'Connected',
+        pill: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/30',
+        dot: 'bg-emerald-500 animate-pulse',
+      };
+    case 'connecting':
+      return {
+        label: 'Connecting...',
+        pill: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 ring-1 ring-inset ring-blue-500/30',
+        dot: 'bg-blue-500 animate-pulse',
+      };
+    case 'reconnecting':
+      return {
+        label: 'Reconnecting...',
+        pill: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 ring-1 ring-inset ring-amber-500/30',
+        dot: 'bg-amber-500 animate-pulse',
+      };
+    case 'error':
+      return {
+        label: 'Gateway Error',
+        pill: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 ring-1 ring-inset ring-rose-500/30',
+        dot: 'bg-rose-500',
+      };
+    default:
+      return {
+        label: 'Disconnected',
+        pill: 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
+        dot: 'bg-slate-400 dark:bg-slate-500',
+      };
+  }
+});
+
+// Keep the badge in sync even if a single Gateway event is missed while the
+// panel is hidden or the window is backgrounded.
+useIntervalFn(async () => {
+  if (!isTauriEnvironment()) return;
+  try {
+    const current = await invoke<Ps5SpoofStatus>('get_ps5_spoof_status');
+    if (current.is_active || spoofStatus.value.is_active) {
+      spoofStatus.value = current;
+      nowMs.value = Date.now();
+    }
+  } catch {
+    // Ignore transient status errors; the event listener remains primary.
+  }
+}, 4000);
+
 async function handleToggleSpoof(game: Game | null) {
   if (!game) return;
   actionError.value = null;
@@ -319,6 +371,7 @@ async function handleToggleSpoof(game: Game | null) {
       const updated = await invoke<Ps5SpoofStatus>('start_ps5_spoof', {
         appId: game.id,
         gameName: game.name,
+        coverImageHash: game.cover_image_hash ?? game.icon_hash ?? null,
       });
       spoofStatus.value = updated;
       nowMs.value = Date.now();
@@ -435,11 +488,11 @@ onUnmounted(() => {
 <template>
   <div class="max-w-5xl mx-auto px-5 py-5">
     <!-- Two-Column Layout Mirroring HomeView -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start relative">
+    <div class="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2">
       <!-- Left Column: Search + Custom App ID + Pinned PS5 Games -->
       <section
         aria-labelledby="ps5-games-heading"
-        class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs"
+        class="flex h-full min-h-[440px] flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-dc-border dark:bg-dc-card"
       >
         <!-- Panel Header -->
         <div class="flex items-center justify-between gap-2 mb-3">
@@ -457,11 +510,11 @@ onUnmounted(() => {
 
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors"
+            class="inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-semibold transition-colors"
             :class="
               showCustomIdForm
                 ? 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200'
-                : 'bg-blue-600 hover:bg-blue-500 text-white shadow-2xs'
+                : 'bg-blue-600 text-white shadow-2xs hover:bg-blue-500'
             "
             @click="showCustomIdForm = !showCustomIdForm"
           >
@@ -516,7 +569,7 @@ onUnmounted(() => {
                 type="button"
                 :disabled="isFetchingAny"
                 title="Refresh official Discord game database"
-                class="inline-flex items-center gap-1 rounded-md bg-slate-200/70 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-60"
+                class="inline-flex h-8 items-center gap-1 rounded-lg bg-slate-200/70 px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-200 disabled:opacity-60 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 @click="fetchGameList()"
               >
                 <svg
@@ -569,11 +622,11 @@ onUnmounted(() => {
 
                   <button
                     type="button"
-                    class="shrink-0 inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+                    class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-3 text-xs font-semibold transition-colors"
                     :class="
                       isGamePinned(entry.item.id)
-                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
-                        : 'bg-blue-600 hover:bg-blue-500 text-white shadow-2xs'
+                        ? 'border border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-blue-600 text-white shadow-2xs hover:bg-blue-500'
                     "
                     @mousedown.prevent
                     @click="pinGame(entry.item)"
@@ -597,7 +650,7 @@ onUnmounted(() => {
                 </p>
                 <button
                   type="button"
-                  class="inline-flex items-center gap-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 dark:text-blue-300 px-3 py-1.5 text-xs font-semibold transition-colors"
+                  class="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
                   @mousedown.prevent
                   @click="openCustomFormWithId(isNumericSearchQuery ? searchQuery.trim() : undefined)"
                 >
@@ -670,7 +723,7 @@ onUnmounted(() => {
               </button>
               <button
                 type="submit"
-                class="rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors"
+                class="h-8 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-blue-500"
               >
                 + Pin Game
               </button>
@@ -690,14 +743,14 @@ onUnmounted(() => {
           <div class="mt-3 flex items-center justify-center gap-2 flex-wrap">
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:hover:bg-blue-500/25 dark:text-blue-300 px-3 py-1.5 text-xs font-semibold transition-colors"
+              class="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
               @click="focusSearch()"
             >
               + Search Official Games
             </button>
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 px-3 py-1.5 text-xs font-medium transition-colors"
+              class="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               @click="openCustomFormWithId()"
             >
               Custom App ID
@@ -706,7 +759,7 @@ onUnmounted(() => {
         </div>
 
         <!-- Pinned PS5 Games List -->
-        <div v-else class="space-y-2 max-h-[54vh] overflow-y-auto pr-0.5">
+        <div v-else class="max-h-[52vh] flex-1 space-y-2 overflow-y-auto pr-0.5">
           <div
             v-for="game in ps5Games"
             :key="game.uid || game.id"
@@ -779,7 +832,7 @@ onUnmounted(() => {
       <!-- Right Column: PS5 Spoof Control Panel (Game Actions) -->
       <section
         aria-labelledby="ps5-actions-heading"
-        class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs md:sticky md:top-4 space-y-4"
+        class="flex h-full min-h-[440px] flex-col gap-4 rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-dc-border dark:bg-dc-card"
       >
         <div class="flex items-center justify-between gap-2">
           <h2 id="ps5-actions-heading" class="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -800,7 +853,7 @@ onUnmounted(() => {
           </div>
           <button
             type="button"
-            class="shrink-0 rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors"
+            class="h-8 shrink-0 rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-amber-500"
             @click="openSettings()"
           >
             Set Token in Settings
@@ -886,51 +939,32 @@ onUnmounted(() => {
         </div>
 
         <!-- Live Gateway Connection Status Panel -->
-        <div class="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-3.5 space-y-2.5">
+        <div class="mt-auto space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-dc-border dark:bg-slate-950/50">
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">
               Gateway Status
             </span>
 
             <span
-              class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold"
-              :class="{
-                'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300': spoofStatus.state === 'connected',
-                'bg-blue-500/15 text-blue-700 dark:text-blue-300': spoofStatus.state === 'connecting',
-                'bg-amber-500/15 text-amber-700 dark:text-amber-300': spoofStatus.state === 'reconnecting',
-                'bg-rose-500/15 text-rose-700 dark:text-rose-300': spoofStatus.state === 'error',
-                'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400': spoofStatus.state === 'disconnected',
-              }"
+              class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
+              :class="gatewayBadge.pill"
             >
-              <span
-                class="h-1.5 w-1.5 rounded-full"
-                :class="{
-                  'bg-emerald-500 animate-pulse': spoofStatus.state === 'connected',
-                  'bg-blue-500 animate-pulse': spoofStatus.state === 'connecting',
-                  'bg-amber-500 animate-pulse': spoofStatus.state === 'reconnecting',
-                  'bg-rose-500': spoofStatus.state === 'error',
-                  'bg-slate-400 dark:bg-slate-500': spoofStatus.state === 'disconnected',
-                }"
-              />
-              <template v-if="spoofStatus.state === 'connected'">Connected to Gateway</template>
-              <template v-else-if="spoofStatus.state === 'connecting'">Connecting...</template>
-              <template v-else-if="spoofStatus.state === 'reconnecting'">Reconnecting...</template>
-              <template v-else-if="spoofStatus.state === 'error'">Gateway Error</template>
-              <template v-else>Disconnected</template>
+              <span class="h-1.5 w-1.5 rounded-full" :class="gatewayBadge.dot" />
+              {{ gatewayBadge.label }}
             </span>
           </div>
 
           <div class="grid grid-cols-2 gap-2 pt-1 text-xs">
-            <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 px-2.5 py-2">
+            <div class="rounded-lg border border-slate-200/70 bg-white px-2.5 py-2 dark:border-dc-border dark:bg-dc-card">
               <div class="text-[11px] text-slate-400 dark:text-slate-500">Elapsed Time</div>
-              <div class="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+              <div class="mt-0.5 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {{ formattedElapsedTime }}
               </div>
             </div>
 
-            <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 px-2.5 py-2 min-w-0">
+            <div class="min-w-0 rounded-lg border border-slate-200/70 bg-white px-2.5 py-2 dark:border-dc-border dark:bg-dc-card">
               <div class="text-[11px] text-slate-400 dark:text-slate-500">Active Session</div>
-              <div class="text-xs font-medium text-slate-800 dark:text-slate-200 truncate mt-0.5">
+              <div class="mt-0.5 truncate text-xs font-medium text-slate-800 dark:text-slate-200">
                 <template v-if="spoofStatus.is_active && spoofStatus.game_name">
                   {{ spoofStatus.game_name }}
                 </template>

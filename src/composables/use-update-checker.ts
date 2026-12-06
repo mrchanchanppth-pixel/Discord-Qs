@@ -1,161 +1,101 @@
-import { ref } from 'vue';
+import { ref, shallowRef } from 'vue';
 import { createSharedComposable, tryOnMounted } from '@vueuse/core';
-import { invoke } from '@tauri-apps/api/core';
-import { getVersion } from '@tauri-apps/api/app';
-import { openUrl } from '@tauri-apps/plugin-opener';
-import packageJson from '../../package.json';
-import type { UpdateCheckInfo } from '@/types/types';
-
-const GITHUB_LATEST_RELEASE_API =
-  'https://api.github.com/repos/mrchanchanppth-pixel/Discord-Qs/releases/latest';
-const LATEST_RELEASE_PAGE_URL =
-  'https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest';
+import { check, type Update } from '@tauri-apps/plugin-updater';
+import { relaunch } from '@tauri-apps/plugin-process';
 
 function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-export function parseSemverTuple(raw: string): [number, number, number] | null {
-  const cleaned = raw.trim().replace(/^[vV]/, '').split(/[-+]/)[0]?.trim() ?? '';
-  if (!cleaned) return null;
-  const parts = cleaned.split('.');
-  if (parts.length > 3) return null;
-  const nums = [parts[0] ?? '0', parts[1] ?? '0', parts[2] ?? '0'].map((p) =>
-    /^\d+$/.test(p) ? Number(p) : NaN
-  );
-  if (nums.some((n) => Number.isNaN(n))) return null;
-  return [nums[0], nums[1], nums[2]];
-}
-
-export function isRemoteVersionNewer(currentVersion: string, remoteTag: string): boolean {
-  const localTuple = parseSemverTuple(currentVersion);
-  const remoteTuple = parseSemverTuple(remoteTag);
-  if (!localTuple || !remoteTuple) return false;
-  for (let i = 0; i < 3; i++) {
-    if (remoteTuple[i] > localTuple[i]) return true;
-    if (remoteTuple[i] < localTuple[i]) return false;
-  }
-  return false;
-}
-
 function createUpdateChecker() {
-  const updateInfo = ref<UpdateCheckInfo>({
-    update_available: false,
-    current_version: packageJson.version,
-    latest_tag: null,
-    latest_version: null,
-    release_name: null,
-    release_notes: null,
-    release_url: LATEST_RELEASE_PAGE_URL,
-    published_at: null,
-  });
-
-  const isUpdateModalOpen = ref(false);
+  const pendingUpdate = shallowRef<Update | null>(null);
+  const isUpdateAvailable = ref(false);
+  const availableVersion = ref<string | null>(null);
+  const isInstallingUpdate = ref(false);
+  const downloadProgress = ref(0);
   const hasCheckedOnce = ref(false);
 
   async function checkForUpdates(): Promise<void> {
     if (import.meta.env.DEV && typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('previewUpdate') === '1') {
-        updateInfo.value = {
-          update_available: true,
-          current_version: packageJson.version,
-          latest_tag: 'v1.0.2',
-          latest_version: '1.0.2',
-          release_name: 'Discord Quest & PS5 Presence Manager v1.0.2',
-          release_notes:
-            "### What's Fixed & Improved\n- **PS5 Spoof Fix:** Resolved camelCase `appId` and `gameName` command parameters.\n- **Smart Update Checker:** Silent startup check with formatted release notes and one-click `.zip` download.",
-          release_url: LATEST_RELEASE_PAGE_URL,
-          published_at: new Date().toISOString(),
-        };
+        isUpdateAvailable.value = true;
+        availableVersion.value = '1.0.3';
         hasCheckedOnce.value = true;
         return;
       }
     }
 
-    if (isTauriEnvironment()) {
-      try {
-        const result = await invoke<UpdateCheckInfo>('check_for_app_update');
-        updateInfo.value = result;
-        hasCheckedOnce.value = true;
-        return;
-      } catch {
-        // Silent failure if offline or command unavailable
-      }
-    }
-
-    // Fallback check using getVersion() / package.json + fetch when outside Tauri runtime
-    let localVersion = packageJson.version;
-    if (isTauriEnvironment()) {
-      try {
-        localVersion = await getVersion();
-      } catch {
-        localVersion = packageJson.version;
-      }
+    if (!isTauriEnvironment()) {
+      hasCheckedOnce.value = true;
+      return;
     }
 
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(GITHUB_LATEST_RELEASE_API, {
-        headers: { Accept: 'application/vnd.github+json' },
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (!res.ok) return;
-      const data = await res.json();
-      if (!data || data.draft || data.prerelease || typeof data.tag_name !== 'string') {
-        return;
+      const update = await check({ timeout: 10000 });
+      if (update) {
+        pendingUpdate.value = update;
+        isUpdateAvailable.value = true;
+        availableVersion.value = update.version;
+      } else {
+        pendingUpdate.value = null;
+        isUpdateAvailable.value = false;
+        availableVersion.value = null;
       }
-
-      if (!isRemoteVersionNewer(localVersion, data.tag_name)) {
-        updateInfo.value = {
-          ...updateInfo.value,
-          update_available: false,
-          current_version: localVersion,
-        };
-        return;
-      }
-
-      const cleanVer = data.tag_name.trim().replace(/^[vV]/, '');
-      updateInfo.value = {
-        update_available: true,
-        current_version: localVersion,
-        latest_tag: `v${cleanVer}`,
-        latest_version: cleanVer,
-        release_name: typeof data.name === 'string' && data.name.trim() ? data.name : null,
-        release_notes: typeof data.body === 'string' && data.body.trim() ? data.body : null,
-        release_url: LATEST_RELEASE_PAGE_URL,
-        published_at: typeof data.published_at === 'string' ? data.published_at : null,
-      };
     } catch {
-      // Remain completely silent when offline or rate-limited
+      // Remain completely silent when offline or when latest.json is not yet published
+      pendingUpdate.value = null;
+      isUpdateAvailable.value = false;
+      availableVersion.value = null;
     } finally {
       hasCheckedOnce.value = true;
     }
   }
 
-  function openUpdateModal() {
-    isUpdateModalOpen.value = true;
-  }
+  async function installUpdateAndRestart(): Promise<void> {
+    if (isInstallingUpdate.value) return;
 
-  function closeUpdateModal() {
-    isUpdateModalOpen.value = false;
-  }
-
-  async function openLatestReleasePage() {
-    const targetUrl = updateInfo.value.release_url || LATEST_RELEASE_PAGE_URL;
-    if (isTauriEnvironment()) {
-      try {
-        await openUrl(targetUrl);
-        return;
-      } catch {
-        // Fallback to window.open if opener plugin fails
-      }
+    if (import.meta.env.DEV && !pendingUpdate.value && isUpdateAvailable.value) {
+      isInstallingUpdate.value = true;
+      downloadProgress.value = 42;
+      return;
     }
-    if (typeof window !== 'undefined') {
-      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+
+    const update = pendingUpdate.value;
+    if (!update) return;
+
+    isInstallingUpdate.value = true;
+    downloadProgress.value = 0;
+
+    let downloadedBytes = 0;
+    let totalBytes = 0;
+
+    try {
+      await update.downloadAndInstall(
+        (event) => {
+          if (event.event === 'Started') {
+            totalBytes = event.data.contentLength ?? 0;
+            downloadedBytes = 0;
+          } else if (event.event === 'Progress') {
+            downloadedBytes += event.data.chunkLength;
+            if (totalBytes > 0) {
+              downloadProgress.value = Math.min(
+                99,
+                Math.round((downloadedBytes / totalBytes) * 100)
+              );
+            }
+          } else if (event.event === 'Finished') {
+            downloadProgress.value = 100;
+          }
+        },
+        { restartAfterInstall: true }
+      );
+
+      await relaunch();
+    } catch (error) {
+      console.error('Failed to install update:', error);
+      isInstallingUpdate.value = false;
+      downloadProgress.value = 0;
     }
   }
 
@@ -166,12 +106,12 @@ function createUpdateChecker() {
   });
 
   return {
-    updateInfo,
-    isUpdateModalOpen,
+    isUpdateAvailable,
+    availableVersion,
+    isInstallingUpdate,
+    downloadProgress,
     checkForUpdates,
-    openUpdateModal,
-    closeUpdateModal,
-    openLatestReleasePage,
+    installUpdateAndRestart,
   };
 }
 

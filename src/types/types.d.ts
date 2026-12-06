@@ -22,6 +22,8 @@ export interface Game {
   aliases?: string[];
   themes?: string[];
   third_party_skus?: GameThirdPartySku[];
+  cover_image_hash?: string;
+  icon_hash?: string;
   is_running?: boolean;
   is_installed?: boolean;
   is_custom?: boolean;
@@ -52,17 +54,7 @@ export interface Ps5SpoofStatus {
   app_id: string | null;
   game_name: string | null;
   started_at_ms: number | null;
+  cover_image_hash?: string | null;
   username: string | null;
   error: string | null;
-}
-
-export interface UpdateCheckInfo {
-  update_available: boolean;
-  current_version: string;
-  latest_tag: string | null;
-  latest_version: string | null;
-  release_name: string | null;
-  release_notes: string | null;
-  release_url: string;
-  published_at: string | null;
 }

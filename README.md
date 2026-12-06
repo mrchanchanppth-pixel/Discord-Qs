@@ -1,6 +1,6 @@
 <div align="center">
-  <img src="./public/logo.svg" alt="Discord Quest & PS5 Presence Manager Logo" width="72" height="72" />
-  <h1>Discord Quest &amp; PS5 Presence Manager</h1>
+  <img src="./public/logo.svg" alt="DC Quest Logo" width="72" height="72" />
+  <h1>DC Quest</h1>
   <p><strong>Complete PC Discord Quests without downloading massive games &amp; display PlayStation 5 ("Playing on PlayStation") status with zero console or GPU overhead.</strong></p>
 
   <p>
@@ -21,10 +21,10 @@
 
 ## Overview & Features
 
-**Discord Quest & PS5 Presence Manager** (`Discord-Qs`) is a fast, lightweight Windows desktop utility built with **Tauri v2 (Rust + Vue 3 + TypeScript)** that combines two standalone tools in one clean, dark-themed interface:
+**DC Quest** (`DC-Quest`) is a fast, lightweight Windows desktop utility built with **Tauri v2 (Rust + Vue 3 + TypeScript)** that combines two standalone tools in one clean, Discord-style black interface:
 
 - **PC Discord Quest Completion (`Home` Tab):** Simulates running any Discord Verified PC game using a tiny (~130 KB) native Win32 dummy executable. Complete 15-minute gameplay Quests without downloading 80+ GB game installers, launchers, or kernel-level anti-cheats.
-- **PlayStation 5 Status Spoofing (`PlayStation` Tab):** Connects directly to Discord's Gateway WebSocket (`wss://gateway.discord.gg`) and publishes `"platform": "ps5"` presence payloads so your profile displays the blue PlayStation icon, **"Playing on PlayStation"**, live elapsed time, and Recent Activity history—**with no PS5 console, no GPU load, and no local Discord desktop client required**.
+- **PlayStation 5 Status Spoofing (`PlayStation` Tab):** Connects directly to Discord's Gateway WebSocket (`wss://gateway.discord.gg`) and publishes a complete Rich Presence activity (`type`, `application_id`, `name`, `details`, `state`, `timestamps`, and game cover `assets`) so your profile displays the blue PlayStation icon, cover artwork, live elapsed timer, and Recent Activity history—**with no PS5 console, no GPU load, and no local Discord desktop client required**.
 - **21,600+ Official Game Database + Custom App IDs:** Instant fuzzy search across Discord's detectable applications database with prioritized `win32` and `PS5 / PSN` badges, plus direct custom Application ID pinning for newly released titles.
 - **Local-Only Token Storage:** Your Discord User Token (used only for PS5 Gateway spoofing) is masked by default and saved strictly on your own PC inside `%APPDATA%\com.mrchanchanppth.discordqs\ps5_auth.json`.
 
@@ -51,24 +51,24 @@ Save your Discord User Token with Show/Hide masking and customize dark mode, `wi
 
 ## Quick Start Guide
 
-1. Go to the [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page (`https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest`) and download **[`Discord-Qs-win-x64.zip`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/Discord-Qs-win-x64.zip)** (portable archive) or **[`Discord-Qs-Setup-x64.exe`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/Discord-Qs-Setup-x64.exe)** (installer).
-2. If using the portable `.zip`, extract the **entire folder** to a standard writable location such as `Desktop\Discord-Qs` or `Documents\Discord-Qs`:
+1. Go to the [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page (`https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest`) and download **[`DC-Quest-win-x64.zip`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/DC-Quest-win-x64.zip)** (portable archive) or **[`DC-Quest-Setup-x64.exe`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/DC-Quest-Setup-x64.exe)** (installer with silent in-app auto-updates).
+2. If using the portable `.zip`, extract the **entire folder** to a standard writable location such as `Desktop\DC-Quest` or `Documents\DC-Quest`:
    ```text
-   Discord-Qs-win-x64/
-   ├── discord-qs.exe          # Main application
+   DC-Quest-win-x64/
+   ├── DC-Quest.exe            # Main application
    ├── data/
-   │   └── src-win.exe         # Lightweight dummy process runner (keep alongside discord-qs.exe)
+   │   └── src-win.exe         # Lightweight dummy process runner (keep alongside DC-Quest.exe)
    └── games/                  # Created automatically when launching PC Quest executables
    ```
    > **Note:** Avoid placing the portable folder inside `C:\Program Files\` so the app can create simulated game folders under `games\` without requiring Administrator elevation. Microsoft Edge WebView2 (pre-installed on Windows 10/11) is used for the UI.
-3. Double-click **`discord-qs.exe`** to launch the app.
+3. Double-click **`DC-Quest.exe`** to launch the app.
 
 ---
 
 ## How to Complete PC Discord Quests
 
 1. Open your **Discord Desktop App** and accept the Quest under **User Settings -> Gift Inventory / Quests**.
-2. Open **Discord Quest & PS5 Presence Manager** and stay on the **`Home`** tab.
+2. Open **DC Quest** and stay on the **`Home`** tab.
 3. Type the game's name in the search bar and click **`+ Add`**.
 4. Select the game in the left **Games** list, then click **`Play`** next to its prioritized `win32` executable on the right.
 5. Verify in Discord that your status shows you playing the game. Once your Quest progress reaches 100% (usually 15 minutes), click **`Stop`**.
@@ -100,7 +100,7 @@ The **`PlayStation`** tab authenticates directly with Discord's Gateway WebSocke
 
 ### Step 2: Save Your Token in `Settings`
 
-1. In **Discord Quest & PS5 Presence Manager**, click **`Settings`** in the top-right navigation bar.
+1. In **DC Quest**, click **`Settings`** in the top-right navigation bar.
 2. Paste your token into the **Discord User Token** field (use the **eye icon** to verify it if needed).
 3. Click **`Save Token`**—you will see a green **`✓ Token saved securely on this device.`** confirmation and a masked preview badge. Click **`Done`**.
 
@@ -111,7 +111,7 @@ The **`PlayStation`** tab authenticates directly with Discord's Gateway WebSocke
    - **Official Game Search:** Type any game title (e.g., `Overwatch`, `Elden Ring`, `Fortnite`) or paste an Application ID and click **`+ Add`**.
    - **Custom Game / App ID:** Click **`+ Custom ID`**, enter any custom **Game Name** and numeric **Discord Application ID**, and click **`+ Pin Game`**.
 3. Select the pinned game and click **`Start PS5 Spoof`**.
-4. Once **Gateway Status** displays **`Connected to Gateway`**, your Discord profile will show the blue PlayStation icon and **"Playing on PlayStation"** with a live elapsed timer. Click **`Stop Spoof`** anytime to clear the status immediately.
+4. Once **Gateway Status** switches to a green **`Connected`** badge, your Discord profile will show the blue PlayStation icon, game cover artwork, and **"Playing on PlayStation"** with a live elapsed timer. Click **`Stop Spoof`** anytime to clear the status immediately.
 
 ---
 
@@ -138,13 +138,13 @@ pnpm tauri dev
 npm run tauri build
 ```
 
-Compiled artifacts are output to `src-tauri/target/release/discord-qs.exe` and `src-tauri/target/release/bundle/nsis/`.
+Compiled artifacts are output to `src-tauri/target/release/dc-quest.exe` and `src-tauri/target/release/bundle/nsis/`.
 
 ---
 
 ## Automated GitHub Releases
 
-Every push to `main`, any `v*` tag push (e.g., `git tag v1.0.1 && git push --tags`), or manual run of **Build & Release Windows (.exe + .zip)** executes [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `discord-qs.exe`, package `Discord-Qs-win-x64.zip` and `Discord-Qs-Setup-x64.exe`, and publish them directly to the public [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page.
+Every push to `main`, any `v*` tag push (e.g., `git tag v1.0.3 && git push --tags`), or manual run of **Build & Release Windows (.exe + .zip + Auto-Updater)** executes [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `dc-quest.exe`, package `DC-Quest-win-x64.zip` and `DC-Quest-Setup-x64.exe`, generate the signed `latest.json` updater manifest, and publish them directly to the public [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page. Installed copies update silently from inside the app.
 
 ---
 

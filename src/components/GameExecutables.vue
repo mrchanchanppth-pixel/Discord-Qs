@@ -80,7 +80,7 @@
         <div class="justify-self-end">
           <button
             type="button"
-            class="rounded-lg px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors min-w-[60px]"
+            class="h-8 min-w-[64px] rounded-lg px-3 text-xs font-semibold text-white shadow-2xs transition-colors"
             :class="
               gameActions?.isExecutableRunning(executable)
                 ? 'bg-rose-600 hover:bg-rose-500'

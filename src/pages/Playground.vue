@@ -1,15 +1,15 @@
 <template>
-  <div class="max-w-5xl mx-auto px-5 py-5 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs">
+  <div class="mx-auto max-w-5xl space-y-4 px-4 py-5 sm:px-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-dc-border dark:bg-dc-card">
       <div>
         <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Discord RPC Test</h2>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          Send a sample Rich Presence payload to your local Discord client.
+        <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          Send a full Rich Presence activity card to your local Discord client.
         </p>
       </div>
       <button
         type="button"
-        class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white shadow-2xs transition-colors"
+        class="inline-flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium text-white shadow-2xs transition-colors"
         :class="isConnected ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'"
         @click="discordTest"
       >
@@ -22,20 +22,20 @@
     </div>
 
     <!-- Logs Section -->
-    <div class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs">
-      <div class="flex items-center justify-between mb-3">
+    <div class="rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-dc-border dark:bg-dc-card">
+      <div class="mb-3 flex items-center justify-between">
         <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Application Logs</h2>
         <button
           type="button"
-          class="rounded-lg px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 transition-colors"
+          class="h-8 rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           @click="clearLogs"
         >
           Clear Logs
         </button>
       </div>
 
-      <div class="max-h-72 overflow-y-auto rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200/60 dark:border-slate-800/80 p-3 font-mono text-xs">
-        <div v-if="logs.length === 0" class="text-slate-400 dark:text-slate-500 py-6 text-center font-sans text-sm">
+      <div class="min-h-[18rem] max-h-72 overflow-y-auto rounded-lg border border-slate-200/60 bg-slate-50 p-3 font-mono text-xs dark:border-dc-border dark:bg-slate-950/70">
+        <div v-if="logs.length === 0" class="py-6 text-center font-sans text-sm text-slate-400 dark:text-slate-500">
           No logs recorded yet.
         </div>
         <ul v-else class="space-y-1.5 list-none">

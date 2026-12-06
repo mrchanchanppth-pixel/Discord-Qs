@@ -154,7 +154,7 @@ function toggleSetting(key: keyof AppSettings) {
             <button
               type="button"
               aria-label="Close settings"
-              class="rounded-lg p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition-colors"
+              class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               @click="closeSettings()"
             >
               <svg class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
@@ -288,7 +288,7 @@ function toggleSetting(key: keyof AppSettings) {
                       v-if="hasDiscordToken || tokenInput.length > 0"
                       type="button"
                       :disabled="isSavingToken"
-                      class="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-50"
+                      class="h-8 rounded-lg px-2.5 text-xs font-medium text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                       @click="handleClearToken()"
                     >
                       Clear
@@ -296,7 +296,7 @@ function toggleSetting(key: keyof AppSettings) {
                     <button
                       type="button"
                       :disabled="isSavingToken"
-                      class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors disabled:opacity-60"
+                      class="h-8 rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-indigo-500 disabled:opacity-60"
                       @click="handleSaveToken()"
                     >
                       {{ isSavingToken ? 'Saving...' : 'Save Token' }}
@@ -413,14 +413,14 @@ function toggleSetting(key: keyof AppSettings) {
           <div class="flex items-center justify-between px-5 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/80">
             <button
               type="button"
-              class="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition-colors"
+              class="h-8 rounded-lg px-2.5 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-200/60 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               @click="resetSettings()"
             >
               Reset defaults
             </button>
             <button
               type="button"
-              class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-1.5 text-sm font-medium text-white shadow-2xs transition-colors"
+              class="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white shadow-2xs transition-colors hover:bg-indigo-500"
               @click="closeSettings()"
             >
               Done

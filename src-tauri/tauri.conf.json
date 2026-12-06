@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Discord Quest and PS5 Manager",
-  "version": "1.0.1",
+  "productName": "DC Quest",
+  "version": "1.0.3",
   "identifier": "com.mrchanchanppth.discordqs",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Discord Quest & PS5 Presence Manager",
+        "title": "DC Quest",
         "width": 920,
         "height": 660
       }
@@ -33,6 +33,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -43,5 +44,16 @@
     "resources": [
       "resources/*"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUwRTYxNTc2NzMxMDM5NzQKUldSME9SQnpkaFhtNE0vWWdPNXdNd3Y2bXRsRFcyK2toblJ0eXQ3MDhiRmsyUEM4b3B1eHFsbjEK",
+      "endpoints": [
+        "https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
+    }
   }
 }

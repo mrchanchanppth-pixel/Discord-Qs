@@ -337,6 +337,25 @@ async function installAndPlay({ game, executable }: { game: Game; executable: Ga
   }
 }
 
+// Sends the same complete Rich Presence activity card Discord renders for
+// official games: game name, details/state lines, elapsed timer and cover art.
+function sendRichPresence(game: Game) {
+  void invoke('connect_to_discord_rpc_3', {
+    activity_json: JSON.stringify({
+      app_id: game.id,
+      details: 'Discord Quest',
+      state: `Playing ${game.name}`,
+      largeImageKey: game.cover_image_hash || game.icon_hash,
+      largeImageText: game.name,
+      timestamp: Math.floor(Date.now() / 1000),
+      activity_kind: 0,
+    }),
+    action: 'connect',
+  }).catch((error) => {
+    console.error('Failed to set Discord Rich Presence:', error);
+  });
+}
+
 // Play game function
 async function playGame({ game, executable }: { game: Game; executable: GameExecutable }) {
   if (!game) {
@@ -362,6 +381,7 @@ async function playGame({ game, executable }: { game: Game; executable: GameExec
       await invoke('run_background_process', payload);
       gameToPlay.is_running = true;
       executableItem.is_running = true;
+      sendRichPresence(gameToPlay);
     }
   } catch (error) {
     console.error('Failed to launch game:', error);
@@ -384,6 +404,8 @@ async function stopPlaying({ game, executable }: { game: Game; executable: GameE
       await invoke('stop_process', {
         exec_name: executable.filename!,
       });
+      emit('event_disconnect');
+      isConnectedToRPC.value = false;
       addLog('info', `Stopped game process: ${game.name}`);
       addLog('info', `Stopped Executable: ${executable.name}`);
     } catch (error) {
@@ -432,6 +454,12 @@ async function continueRPCRisk(game: Game | null) {
     invoke('connect_to_discord_rpc_3', {
       activity_json: JSON.stringify({
         app_id: gameToTest.id,
+        details: 'Discord Quest',
+        state: `Playing ${gameToTest.name}`,
+        largeImageKey: gameToTest.cover_image_hash || gameToTest.icon_hash,
+        largeImageText: gameToTest.name,
+        timestamp: Math.floor(Date.now() / 1000),
+        activity_kind: 0,
       }),
       action: 'connect',
     }).then(() => {
@@ -581,7 +609,7 @@ provide<GameActionsProvider>(GameActionsKey, {
               type="button"
               :disabled="isFetchingAny"
               title="Refresh Discord Verified game database"
-              class="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-60"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200/80 disabled:opacity-60 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               @click="fetchGameList()"
             >
               <svg
@@ -709,7 +737,7 @@ provide<GameActionsProvider>(GameActionsKey, {
                 <!-- Highlighted + Add Button -->
                 <button
                   type="button"
-                  class="shrink-0 inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors"
+                  class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-3.5 text-xs font-semibold transition-colors"
                   :class="
                     isGameInList(game.item.id)
                       ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/15'
@@ -748,11 +776,11 @@ provide<GameActionsProvider>(GameActionsKey, {
     </div>
 
     <!-- Two-Column Layout -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 items-start relative">
+    <div class="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2">
       <!-- Left Column: Selected Games List -->
       <section
         aria-labelledby="games-list-heading"
-        class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs"
+        class="flex h-full min-h-[420px] flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-dc-border dark:bg-dc-card"
       >
         <div class="flex items-center justify-between gap-2 mb-3">
           <div class="flex items-center gap-2">
@@ -770,7 +798,7 @@ provide<GameActionsProvider>(GameActionsKey, {
           <!-- Left-Panel + Add Trigger -->
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors"
+            class="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-indigo-500"
             @click="focusSearchInput()"
           >
             <span class="text-sm leading-none">+</span>
@@ -789,7 +817,7 @@ provide<GameActionsProvider>(GameActionsKey, {
           </p>
           <button
             type="button"
-            class="mt-3 inline-flex items-center gap-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 dark:text-indigo-300 px-3 py-1.5 text-xs font-semibold transition-colors"
+            class="mt-3 inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
             @click="focusSearchInput()"
           >
             <span>+ Search & Add Game</span>
@@ -797,7 +825,7 @@ provide<GameActionsProvider>(GameActionsKey, {
         </div>
 
         <!-- Multi-Game List -->
-        <div v-else class="space-y-2 max-h-[62vh] overflow-y-auto pr-0.5">
+        <div v-else class="max-h-[58vh] flex-1 space-y-2 overflow-y-auto pr-0.5">
           <div
             v-for="game in gameList"
             :key="game.uid || game.id"
@@ -868,7 +896,7 @@ provide<GameActionsProvider>(GameActionsKey, {
       <section
         :key="forceRerenderKey"
         aria-labelledby="game-actions-heading"
-        class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs md:sticky md:top-4"
+        class="flex h-full min-h-[420px] flex-col rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-dc-border dark:bg-dc-card"
       >
         <h2 id="game-actions-heading" class="text-base font-semibold text-slate-900 dark:text-slate-100 mb-3">
           Game Actions
@@ -878,7 +906,7 @@ provide<GameActionsProvider>(GameActionsKey, {
           Select a game on the left to view its executables and launch it.
         </div>
 
-        <div v-else class="space-y-4">
+        <div v-else class="flex-1 space-y-4">
           <!-- Selected Game Summary -->
           <div class="rounded-lg bg-slate-50 dark:bg-slate-950/50 border border-slate-200/70 dark:border-slate-800 p-3">
             <div class="flex items-start justify-between gap-2">
@@ -931,7 +959,7 @@ provide<GameActionsProvider>(GameActionsKey, {
         </div>
 
         <!-- Clean Status Footer Card -->
-        <div class="mt-4 pt-3.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+        <div class="mt-auto flex items-center justify-between gap-2 border-t border-slate-200/80 pt-3.5 text-xs dark:border-dc-border">
           <span class="font-medium text-slate-500 dark:text-slate-400">Status</span>
           <div
             v-if="currentlyPlaying"

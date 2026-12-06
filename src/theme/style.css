@@ -4,6 +4,49 @@
 @theme {
   --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /*
+   * DC Quest — Discord-style matte black palette.
+   * The slate scale is remapped so every existing surface, card, border and
+   * text utility resolves to a neutral Discord-like tone instead of blue-gray.
+   */
+  --color-slate-50: #f2f3f5;
+  --color-slate-100: #ebedef;
+  --color-slate-200: #dbdee1;
+  --color-slate-300: #b5bac1;
+  --color-slate-400: #949ba4;
+  --color-slate-500: #6d6f78;
+  --color-slate-600: #4e5058;
+  --color-slate-700: #34363c;
+  --color-slate-800: #26282c;
+  --color-slate-900: #1a1b1e;
+  --color-slate-950: #0b0c0e;
+
+  /* Explicit semantic tokens for the black theme. */
+  --color-dc-bg: #0b0c0e;
+  --color-dc-panel: #111214;
+  --color-dc-card: #1a1b1e;
+  --color-dc-card-hover: #202225;
+  --color-dc-border: #26282c;
+  --color-dc-border-strong: #34363c;
+  --color-dc-muted: #949ba4;
+  --color-dc-blurple: #5865f2;
+  --color-dc-blurple-hover: #6d78ff;
+  --color-dc-green: #23a55a;
+  --color-dc-red: #da373c;
+
+  /* Discord blurple accent scale (replaces the original indigo accent). */
+  --color-indigo-50: #eef0ff;
+  --color-indigo-100: #e0e3ff;
+  --color-indigo-200: #c3c8ff;
+  --color-indigo-300: #a5adff;
+  --color-indigo-400: #8b94ff;
+  --color-indigo-500: #6d78ff;
+  --color-indigo-600: #5865f2;
+  --color-indigo-700: #4752c4;
+  --color-indigo-800: #3c45a5;
+  --color-indigo-900: #2e3478;
+  --color-indigo-950: #1e2250;
 }
 
 @layer base {
@@ -20,9 +63,19 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
+  html.dark {
+    background-color: var(--color-dc-bg);
+    color-scheme: dark;
+  }
+
   body {
     @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 select-none;
     line-height: 1.5;
+    min-width: 320px;
+  }
+
+  ::selection {
+    background-color: rgba(88, 101, 242, 0.35);
   }
 
   input,
@@ -39,8 +92,9 @@
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
-  select:focus-visible {
-    @apply outline-none ring-2 ring-indigo-500/80 ring-offset-2 ring-offset-white dark:ring-offset-slate-900;
+  select:focus-visible,
+  textarea:focus-visible {
+    @apply outline-none ring-2 ring-indigo-500/80 ring-offset-2 ring-offset-white dark:ring-offset-slate-950;
   }
 
   /* Clean, subtle scrollbars for desktop panels */
@@ -50,7 +104,7 @@
   }
 
   .dark * {
-    scrollbar-color: rgba(71, 85, 105, 0.65) transparent;
+    scrollbar-color: rgba(52, 54, 60, 0.9) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -72,10 +126,10 @@
   }
 
   .dark *::-webkit-scrollbar-thumb {
-    background-color: rgba(71, 85, 105, 0.65);
+    background-color: rgba(52, 54, 60, 0.9);
   }
 
   .dark *::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(100, 116, 139, 0.9);
+    background-color: rgba(78, 80, 88, 1);
   }
 }

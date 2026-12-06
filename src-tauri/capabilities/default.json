@@ -8,14 +8,15 @@
   "permissions": [
     "core:default",
     "opener:default",
+    "dialog:default",
+    "updater:default",
+    "process:default",
+    "process:allow-restart",
     {
       "identifier": "http:default",
       "allow": [
         {
           "url": "https://discord.com"
-        },
-        {
-          "url": "https://api.github.com"
         },
         {
           "url": "https://github.com"
@@ -27,7 +28,6 @@
           "url": "http://tauri.localhost"
         }
       ]
-    },
-    "dialog:default"
+    }
   ]
 }

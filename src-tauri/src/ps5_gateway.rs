@@ -46,6 +46,7 @@ pub struct Ps5SpoofStatus {
     pub app_id: Option<String>,
     pub game_name: Option<String>,
     pub started_at_ms: Option<u64>,
+    pub cover_image_hash: Option<String>,
     pub username: Option<String>,
     pub error: Option<String>,
 }
@@ -58,6 +59,7 @@ impl Default for Ps5SpoofStatus {
             app_id: None,
             game_name: None,
             started_at_ms: None,
+            cover_image_hash: None,
             username: None,
             error: None,
         }
@@ -69,6 +71,7 @@ enum GatewayCommand {
         app_id: String,
         game_name: String,
         started_at_ms: u64,
+        cover_image_hash: Option<String>,
     },
     Stop,
 }
@@ -230,7 +233,11 @@ pub fn get_ps5_spoof_status() -> Result<Ps5SpoofStatus, String> {
     Ok(guard.status.clone())
 }
 
-fn update_and_emit_status<F>(handle: &AppHandle, session_id: u64, mutator: F) -> Option<Ps5SpoofStatus>
+fn update_and_emit_status<F>(
+    handle: &AppHandle,
+    session_id: u64,
+    mutator: F,
+) -> Option<Ps5SpoofStatus>
 where
     F: FnOnce(&mut Ps5SpoofStatus),
 {
@@ -257,9 +264,13 @@ pub async fn start_ps5_spoof(
     app_id: String,
     game_name: String,
     token: Option<String>,
+    cover_image_hash: Option<String>,
 ) -> Result<Ps5SpoofStatus, String> {
     let clean_app_id = app_id.trim().to_string();
     let clean_game_name = game_name.trim().to_string();
+    let clean_cover_image_hash = cover_image_hash
+        .map(|hash| hash.trim().to_string())
+        .filter(|hash| !hash.is_empty());
 
     if clean_app_id.is_empty() || !clean_app_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("Please provide a valid numeric Discord Application ID.".to_string());
@@ -295,12 +306,14 @@ pub async fn start_ps5_spoof(
                         app_id: clean_app_id.clone(),
                         game_name: clean_game_name.clone(),
                         started_at_ms,
+                        cover_image_hash: clean_cover_image_hash.clone(),
                     })
                     .is_ok()
                 {
                     guard.status.app_id = Some(clean_app_id);
                     guard.status.game_name = Some(clean_game_name);
                     guard.status.started_at_ms = Some(started_at_ms);
+                    guard.status.cover_image_hash = clean_cover_image_hash;
                     guard.status.error = None;
                     let snapshot = guard.status.clone();
                     let _ = handle.emit(SPOOF_STATUS_EVENT, &snapshot);
@@ -324,6 +337,7 @@ pub async fn start_ps5_spoof(
             app_id: Some(clean_app_id.clone()),
             game_name: Some(clean_game_name.clone()),
             started_at_ms: Some(started_at_ms),
+            cover_image_hash: clean_cover_image_hash.clone(),
             username: None,
             error: None,
         };
@@ -342,6 +356,7 @@ pub async fn start_ps5_spoof(
                 token,
                 clean_app_id,
                 clean_game_name,
+                clean_cover_image_hash,
                 started_at_ms,
                 rx,
             )
@@ -373,24 +388,64 @@ pub async fn stop_ps5_spoof(handle: AppHandle) -> Result<Ps5SpoofStatus, String>
     Ok(stopped_status)
 }
 
-pub fn build_ps5_activity(app_id: &str, game_name: &str, started_at_ms: u64) -> Value {
+/// Builds a complete Discord Rich Presence activity card.
+///
+/// Discord renders the same activity shape for official game cards: the game
+/// name header, `details` / `state` sub-lines, an elapsed timer, and the game's
+/// cover artwork resolved from the application's asset hash.
+pub fn build_rich_activity(
+    app_id: &str,
+    game_name: &str,
+    started_at_ms: u64,
+    cover_image_hash: Option<&str>,
+    platform: &str,
+) -> Value {
+    let cover_hash = cover_image_hash
+        .map(str::trim)
+        .filter(|hash| !hash.is_empty());
+
+    let mut assets = json!({
+        "large_text": game_name
+    });
+
+    if let Some(hash) = cover_hash {
+        assets["large_image"] = json!(hash);
+    }
+
     json!({
         "name": game_name,
         "type": 0,
         "application_id": app_id,
-        "platform": "ps5",
+        "details": if platform == "ps5" { "PlayStation 5" } else { "Discord Quest" },
+        "state": "In Game",
+        "platform": platform,
         "timestamps": {
             "start": started_at_ms
-        }
+        },
+        "assets": assets
     })
 }
 
-pub fn build_presence_update_payload(app_id: &str, game_name: &str, started_at_ms: u64) -> Value {
+pub fn build_ps5_activity(
+    app_id: &str,
+    game_name: &str,
+    started_at_ms: u64,
+    cover_image_hash: Option<&str>,
+) -> Value {
+    build_rich_activity(app_id, game_name, started_at_ms, cover_image_hash, "ps5")
+}
+
+pub fn build_presence_update_payload(
+    app_id: &str,
+    game_name: &str,
+    started_at_ms: u64,
+    cover_image_hash: Option<&str>,
+) -> Value {
     json!({
         "op": 3,
         "d": {
             "since": 0,
-            "activities": [build_ps5_activity(app_id, game_name, started_at_ms)],
+            "activities": [build_ps5_activity(app_id, game_name, started_at_ms, cover_image_hash)],
             "status": "online",
             "afk": false
         }
@@ -414,11 +469,12 @@ pub fn build_identify_payload(
     app_id: &str,
     game_name: &str,
     started_at_ms: u64,
+    cover_image_hash: Option<&str>,
 ) -> Value {
     let presence = json!({
         "status": "online",
         "since": 0,
-        "activities": [build_ps5_activity(app_id, game_name, started_at_ms)],
+        "activities": [build_ps5_activity(app_id, game_name, started_at_ms, cover_image_hash)],
         "afk": false
     });
 
@@ -536,6 +592,7 @@ async fn run_gateway_supervisor(
     token: String,
     mut app_id: String,
     mut game_name: String,
+    mut cover_image_hash: Option<String>,
     mut started_at_ms: u64,
     mut control_rx: mpsc::UnboundedReceiver<GatewayCommand>,
 ) {
@@ -561,6 +618,7 @@ async fn run_gateway_supervisor(
             &token,
             &mut app_id,
             &mut game_name,
+            &mut cover_image_hash,
             &mut started_at_ms,
             &mut resume_session_id,
             &mut resume_gateway_url,
@@ -611,10 +669,11 @@ async fn run_gateway_supervisor(
                         _ = &mut sleep_fut => break,
                         cmd = control_rx.recv() => {
                             match cmd {
-                                Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start }) => {
+                                Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start, cover_image_hash: new_cover }) => {
                                     app_id = new_id;
                                     game_name = new_name;
                                     started_at_ms = new_start;
+                                    cover_image_hash = new_cover;
                                 }
                                 Some(GatewayCommand::Stop) | None => {
                                     update_and_emit_status(&handle, manager_session_id, |st| {
@@ -639,6 +698,7 @@ async fn run_single_gateway_connection(
     token: &str,
     app_id: &mut String,
     game_name: &mut String,
+    cover_image_hash: &mut Option<String>,
     started_at_ms: &mut u64,
     resume_session_id: &mut Option<String>,
     resume_gateway_url: &mut Option<String>,
@@ -704,11 +764,18 @@ async fn run_single_gateway_connection(
 
             cmd = control_rx.recv() => {
                 match cmd {
-                    Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start }) => {
+                    Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start, cover_image_hash: new_cover }) => {
                         *app_id = new_id;
                         *game_name = new_name;
                         *started_at_ms = new_start;
-                        let presence = build_presence_update_payload(app_id, game_name, *started_at_ms).to_string();
+                        *cover_image_hash = new_cover;
+                        let presence = build_presence_update_payload(
+                            app_id,
+                            game_name,
+                            *started_at_ms,
+                            cover_image_hash.as_deref(),
+                        )
+                        .to_string();
                         if write.send(Message::Text(presence.into())).await.is_err() {
                             return SessionOutcome::Reconnect { delay: Duration::from_secs(1) };
                         }
@@ -761,7 +828,13 @@ async fn run_single_gateway_connection(
                                     let auth_payload = if let Some(existing_sid) = resume_session_id.as_deref() {
                                         build_resume_payload(token, existing_sid, *last_seq)
                                     } else {
-                                        build_identify_payload(token, app_id, game_name, *started_at_ms)
+                                        build_identify_payload(
+                                            token,
+                                            app_id,
+                                            game_name,
+                                            *started_at_ms,
+                                            cover_image_hash.as_deref(),
+                                        )
                                     };
 
                                     if write.send(Message::Text(auth_payload.to_string().into())).await.is_err() {
@@ -797,7 +870,13 @@ async fn run_single_gateway_connection(
                                             resolved_username = Some(ready.d.user.username);
                                         }
 
-                                        let presence = build_presence_update_payload(app_id, game_name, *started_at_ms).to_string();
+                                        let presence = build_presence_update_payload(
+                                            app_id,
+                                            game_name,
+                                            *started_at_ms,
+                                            cover_image_hash.as_deref(),
+                                        )
+                                        .to_string();
                                         let _ = write.send(Message::Text(presence.into())).await;
 
                                         if update_and_emit_status(handle, manager_session_id, |st| {
@@ -816,7 +895,13 @@ async fn run_single_gateway_connection(
                                     }
                                     Some("RESUMED") => {
                                         *consecutive_failures = 0;
-                                        let presence = build_presence_update_payload(app_id, game_name, *started_at_ms).to_string();
+                                        let presence = build_presence_update_payload(
+                                            app_id,
+                                            game_name,
+                                            *started_at_ms,
+                                            cover_image_hash.as_deref(),
+                                        )
+                                        .to_string();
                                         let _ = write.send(Message::Text(presence.into())).await;
 
                                         if update_and_emit_status(handle, manager_session_id, |st| {
@@ -895,7 +980,10 @@ mod tests {
 
     #[test]
     fn test_normalize_and_mask_token() {
-        assert_eq!(normalize_token("  \"abc123def456ghi\" \n"), "abc123def456ghi");
+        assert_eq!(
+            normalize_token("  \"abc123def456ghi\" \n"),
+            "abc123def456ghi"
+        );
         assert_eq!(mask_token("abc123def456ghi"), "abc1••••••••6ghi");
         assert_eq!(mask_token("short"), "••••••••");
         assert_eq!(mask_token("   "), "");
@@ -903,7 +991,12 @@ mod tests {
 
     #[test]
     fn test_ps5_presence_update_payload_structure() {
-        let payload = build_presence_update_payload("356875221078245376", "Overwatch", 1_765_006_800_000);
+        let payload = build_presence_update_payload(
+            "356875221078245376",
+            "Overwatch",
+            1_765_006_800_000,
+            Some("bab98fcfcedb6b7661b23c1038baa11e"),
+        );
         assert_eq!(payload["op"], 3);
         assert_eq!(payload["d"]["status"], "online");
         assert_eq!(payload["d"]["afk"], false);
@@ -913,16 +1006,43 @@ mod tests {
         assert_eq!(activity["type"], 0);
         assert_eq!(activity["application_id"], "356875221078245376");
         assert_eq!(activity["platform"], "ps5");
+        assert_eq!(activity["details"], "PlayStation 5");
+        assert_eq!(activity["state"], "In Game");
         assert_eq!(activity["timestamps"]["start"], 1_765_006_800_000u64);
+        assert_eq!(
+            activity["assets"]["large_image"],
+            "bab98fcfcedb6b7661b23c1038baa11e"
+        );
+        assert_eq!(activity["assets"]["large_text"], "Overwatch");
+    }
+
+    #[test]
+    fn test_activity_without_cover_still_has_assets_text() {
+        let activity = build_ps5_activity("123456789", "Custom Game", 1_700_000_000_000, None);
+        assert_eq!(activity["assets"]["large_text"], "Custom Game");
+        assert!(activity["assets"].get("large_image").is_none());
     }
 
     #[test]
     fn test_identify_and_clear_payloads() {
-        let identify = build_identify_payload("user_token_example_12345", "123456789", "Astro Bot", 1_700_000_000_000);
+        let identify = build_identify_payload(
+            "user_token_example_12345",
+            "123456789",
+            "Astro Bot",
+            1_700_000_000_000,
+            Some("cover-hash"),
+        );
         assert_eq!(identify["op"], 2);
         assert_eq!(identify["d"]["capabilities"], 16381);
         assert_eq!(identify["d"]["properties"]["device"], "ps5");
-        assert_eq!(identify["d"]["presence"]["activities"][0]["platform"], "ps5");
+        assert_eq!(
+            identify["d"]["presence"]["activities"][0]["platform"],
+            "ps5"
+        );
+        assert_eq!(
+            identify["d"]["presence"]["activities"][0]["assets"]["large_image"],
+            "cover-hash"
+        );
 
         let clear = build_clear_presence_payload();
         assert_eq!(clear["op"], 3);

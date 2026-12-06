@@ -14,16 +14,16 @@ function launchGame() {
 </script>
 
 <template>
-  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-md overflow-hidden transition-transform hover:scale-105 hover:shadow-lg">
-    <div class="relative h-48 bg-gray-200 dark:bg-gray-700">
-      <img v-if="imageUrl" :src="imageUrl" alt="Game cover" class="w-full h-full object-cover" />
-      <div v-else class="flex items-center justify-center w-full h-full">
-        <span class="text-gray-400 dark:text-gray-500 text-lg">No image</span>
+  <div class="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-2xs transition-transform hover:-translate-y-0.5 hover:shadow-lg dark:border-dc-border dark:bg-dc-card">
+    <div class="relative h-48 bg-slate-100 dark:bg-slate-950">
+      <img v-if="imageUrl" :src="imageUrl" alt="Game cover" class="h-full w-full object-cover" />
+      <div v-else class="flex h-full w-full items-center justify-center">
+        <span class="text-lg text-slate-400 dark:text-slate-500">No image</span>
       </div>
     </div>
     <div class="p-4">
-      <h3 class="text-lg font-semibold text-gray-800 dark:text-white mb-2">{{ title }}</h3>
-      <p v-if="description" class="text-sm text-gray-600 dark:text-gray-300 mb-4">{{ description }}</p>
+      <h3 class="mb-2 text-lg font-semibold text-slate-800 dark:text-white">{{ title }}</h3>
+      <p v-if="description" class="mb-4 text-sm text-slate-600 dark:text-slate-300">{{ description }}</p>
       <button 
         @click="launchGame" 
         class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded transition-colors"

@@ -2,47 +2,76 @@
 import { Pages, useGlobalState } from '@/composables/app-state';
 import { useUpdateChecker } from '@/composables/use-update-checker';
 import SettingsModal from './SettingsModal.vue';
-import UpdateModal from './UpdateModal.vue';
 
 const appState = useGlobalState();
 const { page, setPage, settings, isSettingsOpen, openSettings } = appState;
-const { updateInfo, openUpdateModal } = useUpdateChecker();
+const {
+  isUpdateAvailable,
+  availableVersion,
+  isInstallingUpdate,
+  downloadProgress,
+  installUpdateAndRestart,
+} = useUpdateChecker();
 </script>
 
 <template>
-  <div class="flex flex-col h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-    <header class="shrink-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800 z-30">
-      <div class="max-w-5xl mx-auto px-5 h-14 flex items-center justify-between gap-4">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <img src="/logo.svg" alt="Discord Quest & PS5 Presence Manager logo" class="h-7 w-7 shrink-0" />
-          <span class="text-sm sm:text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-            Discord Quest &amp; PS5 Presence Manager
-          </span>
+  <div class="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-dc-bg dark:text-slate-100">
+    <header class="z-30 shrink-0 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm dark:border-dc-border dark:bg-dc-panel/95">
+      <div class="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-5">
+        <div class="flex min-w-0 items-center gap-2.5">
+          <img src="/logo.svg" alt="DC Quest logo" class="h-7 w-7 shrink-0 rounded-lg" />
+          <div class="min-w-0 leading-tight">
+            <span class="block truncate text-sm font-semibold tracking-tight text-slate-900 dark:text-white sm:text-base">
+              DC Quest
+            </span>
+            <span class="hidden truncate text-[10px] font-medium uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500 sm:block">
+              Discord presence manager
+            </span>
+          </div>
         </div>
 
         <nav aria-label="Main navigation">
-          <ul class="flex items-center gap-1">
-            <!-- Conditional Update Available Badge (Completely Hidden unless a newer GitHub Release exists) -->
-            <li v-if="updateInfo.update_available && updateInfo.latest_tag" class="mr-1">
+          <ul class="flex items-center gap-0.5">
+            <!-- Minimal In-App Auto-Update Button (Hidden unless an update is available) -->
+            <li v-if="isUpdateAvailable" class="mr-1">
               <button
                 type="button"
-                :title="`View release notes for ${updateInfo.latest_tag}`"
-                class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/35 px-2.5 py-1 text-xs font-semibold transition-colors"
-                @click="openUpdateModal()"
+                :disabled="isInstallingUpdate"
+                :title="availableVersion ? `Install update v${availableVersion} and restart` : 'Install update and restart'"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-500 disabled:opacity-80"
+                @click="installUpdateAndRestart()"
               >
-                <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span>Update {{ updateInfo.latest_tag }}</span>
+                <svg
+                  v-if="isInstallingUpdate"
+                  class="h-3.5 w-3.5 animate-spin text-white"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" />
+                  <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                </svg>
+                <span v-else class="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                <span>
+                  {{
+                    isInstallingUpdate
+                      ? downloadProgress > 0 && downloadProgress < 100
+                        ? `${downloadProgress}%`
+                        : 'Installing...'
+                      : 'Update'
+                  }}
+                </span>
               </button>
             </li>
 
             <li>
               <button
                 type="button"
-                class="rounded-lg px-3 py-1.5 text-sm font-medium transition-colors"
+                class="h-8 rounded-lg px-3 text-[13px] font-medium transition-colors"
                 :class="
                   page === Pages.HOME
                     ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                 "
                 @click="setPage(Pages.HOME)"
               >
@@ -52,11 +81,11 @@ const { updateInfo, openUpdateModal } = useUpdateChecker();
             <li>
               <button
                 type="button"
-                class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors"
                 :class="
                   page === Pages.PLAYSTATION
                     ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                 "
                 @click="setPage(Pages.PLAYSTATION)"
               >
@@ -86,26 +115,26 @@ const { updateInfo, openUpdateModal } = useUpdateChecker();
             <li v-if="settings.showExperimentalTools">
               <button
                 type="button"
-                class="rounded-lg px-3 py-1.5 text-sm font-medium transition-colors"
+                class="h-8 rounded-lg px-3 text-[13px] font-medium transition-colors"
                 :class="
                   page === Pages.PLAYGROUND
                     ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                 "
                 @click="setPage(Pages.PLAYGROUND)"
               >
                 Playground
               </button>
             </li>
-            <li aria-hidden="true" class="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-800" />
+            <li aria-hidden="true" class="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" />
             <li>
               <button
                 type="button"
-                class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors"
                 :class="
                   isSettingsOpen
                     ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                 "
                 @click="openSettings()"
               >
@@ -129,6 +158,5 @@ const { updateInfo, openUpdateModal } = useUpdateChecker();
     </main>
 
     <SettingsModal />
-    <UpdateModal />
   </div>
 </template>

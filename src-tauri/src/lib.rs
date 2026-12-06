@@ -9,7 +9,6 @@ use tauri::{path::BaseDirectory, AppHandle, Emitter, Listener, Manager};
 mod ps5_gateway;
 mod rpc;
 mod runner;
-mod updater;
 
 // Global static instance of the Discord client
 static DISCORD_CLIENT: OnceCell<Mutex<Option<rpc::Client>>> = OnceCell::new();
@@ -258,18 +257,17 @@ async fn run_background_process(
     }
 
     let executable_path = launch_executable_path(&game_folder_path, executable_name);
-    
+
     let mut cmd = std::process::Command::new(&executable_path);
-    cmd.args(["--title", name])
-       .current_dir(game_folder_path);
-    
+    cmd.args(["--title", name]).current_dir(game_folder_path);
+
     // Platform-specific process spawning
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0); // Create new process group on Unix
     }
-    
+
     match cmd.spawn() {
         Ok(_) => Ok("Process started successfully".to_string()),
         Err(e) => Err(format!("Failed to start process: {}", e)),
@@ -427,11 +425,15 @@ fn connect_to_discord_rpc_3(handle: AppHandle, activity_json: String, action: St
 
 #[tauri::command(rename_all = "snake_case")]
 async fn fetch_gamelist_gh_mirror() -> Result<tauri::ipc::Response, String> {
-    let res = tauri_plugin_http::reqwest::get("https://discord.com/api/v10/applications/detectable")
-        .await
-        .map_err(|e| format!("Failed to fetch Discord v10 detectable games: {}", e))?;
+    let res =
+        tauri_plugin_http::reqwest::get("https://discord.com/api/v10/applications/detectable")
+            .await
+            .map_err(|e| format!("Failed to fetch Discord v10 detectable games: {}", e))?;
     if !res.status().is_success() {
-        return Err(format!("Discord v10 endpoint returned HTTP {}", res.status()));
+        return Err(format!(
+            "Discord v10 endpoint returned HTTP {}",
+            res.status()
+        ));
     }
     let body = res
         .text()
@@ -458,6 +460,8 @@ async fn fetch_gamelist_from_discord() -> Result<tauri::ipc::Response, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
@@ -474,8 +478,7 @@ pub fn run() {
             ps5_gateway::get_discord_token_status,
             ps5_gateway::start_ps5_spoof,
             ps5_gateway::stop_ps5_spoof,
-            ps5_gateway::get_ps5_spoof_status,
-            updater::check_for_app_update
+            ps5_gateway::get_ps5_spoof_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
