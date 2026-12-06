@@ -141,11 +141,48 @@ function createFetchGameList() {
       addLog('error', 'Error fetching bundled game list');
     }
 
+    function mergeBundledPlayStationSkus(liveGames: Game[]): Game[] {
+      if (!Array.isArray(bundledGameList.value) || bundledGameList.value.length === 0) {
+        return liveGames;
+      }
+      const bundledPsMap = new Map<string, NonNullable<Game['third_party_skus']>>();
+      for (const item of bundledGameList.value) {
+        const psSkus = item.third_party_skus?.filter(
+          (sku) => sku.distributor?.toLowerCase() === 'playstation'
+        );
+        if (psSkus && psSkus.length > 0) {
+          bundledPsMap.set(item.id, psSkus);
+        }
+      }
+      if (bundledPsMap.size === 0) return liveGames;
+
+      return liveGames.map((game) => {
+        const extraPsSkus = bundledPsMap.get(game.id);
+        if (!extraPsSkus) return game;
+        const currentSkus = game.third_party_skus ?? [];
+        const existingIds = new Set(
+          currentSkus
+            .filter((sku) => sku.distributor?.toLowerCase() === 'playstation')
+            .map((sku) => sku.id)
+        );
+        const merged = [...currentSkus];
+        for (const sku of extraPsSkus) {
+          if (!existingIds.has(sku.id)) {
+            merged.push(sku);
+            existingIds.add(sku.id);
+          }
+        }
+        return merged.length === currentSkus.length
+          ? game
+          : { ...game, third_party_skus: merged };
+      });
+    }
+
     if (gameListGHMirror.value && isValidGameList(gameListGHMirror.value)) {
-      gameDB.value = gameListGHMirror.value;
+      gameDB.value = mergeBundledPlayStationSkus(gameListGHMirror.value);
       addLog('Using game list from Discord v9 API. ' + gameListGHMirror.value.length + ' entries.');
     } else if (gameListFromDiscord.value && isValidGameList(gameListFromDiscord.value)) {
-      gameDB.value = gameListFromDiscord.value;
+      gameDB.value = mergeBundledPlayStationSkus(gameListFromDiscord.value);
       addLog('Using game list from Discord. ' + gameListFromDiscord.value.length + ' entries.');
     } else {
       addLog('Using bundled game list as fallback. ' + bundledGameList.value.length + ' entries.');

@@ -20,7 +20,7 @@ function createUpdateChecker() {
       const params = new URLSearchParams(window.location.search);
       if (params.get('previewUpdate') === '1') {
         isUpdateAvailable.value = true;
-        availableVersion.value = '1.0.4';
+        availableVersion.value = '1.0.5';
         hasCheckedOnce.value = true;
         return;
       }

@@ -18,6 +18,10 @@ const DEFAULT_GATEWAY_URL: &str = "wss://gateway.discord.gg/?v=10&encoding=json"
 const AUTH_CONFIG_FILENAME: &str = "ps5_auth.json";
 const SPOOF_STATUS_EVENT: &str = "ps5_spoof_status";
 
+pub const OFFICIAL_GTA_VI_APP_ID: &str = "1445160676522856458";
+pub const OFFICIAL_GTA_VI_NAME: &str = "Grand Theft Auto VI";
+pub const OFFICIAL_GTA_VI_PSN_COLLAGE_ASSET: &str = "mp:external/RudOSlaJER1OIu5z4xhGl_AmVrxmhHAE08opkpOSC9c/https/image.api.playstation.com/vulcan/ap/rnd/202606/1818/9f51f0ccdb65bd29c36a0907a738c2902a712f03e2fd6470.png";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredAuthConfig {
     discord_token: String,
@@ -255,6 +259,39 @@ where
     Some(updated)
 }
 
+fn is_gta_vi_title(raw_name: &str) -> bool {
+    let normalized: String = raw_name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    matches!(
+        normalized.as_str(),
+        "grand theft auto vi" | "grand theft auto 6" | "gta vi" | "gta 6"
+    )
+}
+
+pub fn canonicalize_ps5_target(app_id: &str, game_name: &str) -> (String, String) {
+    let trimmed_id = app_id.trim();
+    let trimmed_name = game_name.trim();
+    if trimmed_id == OFFICIAL_GTA_VI_APP_ID || is_gta_vi_title(trimmed_name) {
+        return (
+            OFFICIAL_GTA_VI_APP_ID.to_string(),
+            OFFICIAL_GTA_VI_NAME.to_string(),
+        );
+    }
+    (trimmed_id.to_string(), trimmed_name.to_string())
+}
+
 #[tauri::command]
 pub async fn start_ps5_spoof(
     handle: AppHandle,
@@ -262,8 +299,7 @@ pub async fn start_ps5_spoof(
     game_name: String,
     token: Option<String>,
 ) -> Result<Ps5SpoofStatus, String> {
-    let clean_app_id = app_id.trim().to_string();
-    let clean_game_name = game_name.trim().to_string();
+    let (clean_app_id, clean_game_name) = canonicalize_ps5_target(&app_id, &game_name);
 
     if clean_app_id.is_empty() || !clean_app_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("Please provide a valid numeric Discord Application ID.".to_string());
@@ -377,13 +413,31 @@ pub async fn stop_ps5_spoof(handle: AppHandle) -> Result<Ps5SpoofStatus, String>
     Ok(stopped_status)
 }
 
-/// Builds the minimal Discord activity card used for PS5 presence.
+/// Builds the clean Discord activity card used for PS5 presence.
 ///
-/// Discord only needs the official application ID, the title, the activity
-/// type, the platform and the elapsed-time start. Keeping the payload free of
-/// `details`, `state` and `assets` lets Discord render its own official cover
-/// and "Playing on PlayStation" line without extra text underneath.
+/// Sends `application_id`, `name`, `type: 0` (Playing), `platform: "ps5"`, and
+/// `timestamps` (`start`) with strictly zero `details` or `state` fields.
+/// For Grand Theft Auto VI (`1445160676522856458`), attaches Sony's official
+/// 9-panel PlayStation Store collage cover art via Discord's `mp:external` proxy
+/// so Discord renders the full-bleed PS5 collage card instead of the plain white
+/// square `icon_hash`.
 pub fn build_ps5_activity(app_id: &str, game_name: &str, started_at_ms: u64) -> Value {
+    if app_id == OFFICIAL_GTA_VI_APP_ID {
+        return json!({
+            "application_id": OFFICIAL_GTA_VI_APP_ID,
+            "name": game_name,
+            "type": 0,
+            "platform": "ps5",
+            "timestamps": {
+                "start": started_at_ms
+            },
+            "assets": {
+                "large_image": OFFICIAL_GTA_VI_PSN_COLLAGE_ASSET,
+                "large_text": OFFICIAL_GTA_VI_NAME
+            }
+        });
+    }
+
     json!({
         "application_id": app_id,
         "name": game_name,
@@ -949,27 +1003,33 @@ mod tests {
         assert_eq!(activity["platform"], "ps5");
         assert_eq!(activity["timestamps"]["start"], 1_765_006_800_000u64);
 
-        // The presence card must stay minimal so Discord renders only the
-        // official game art, title, platform line and elapsed timer.
+        // Standard PS5 games carry strictly the 5 core fields with zero details, state, or assets.
+        assert_eq!(activity.as_object().unwrap().len(), 5);
         assert!(activity.get("details").is_none());
         assert!(activity.get("state").is_none());
         assert!(activity.get("assets").is_none());
     }
 
     #[test]
-    fn test_ps5_activity_uses_official_gta_vi_id() {
-        let activity = build_ps5_activity(
-            "1445160676522856458",
-            "Grand Theft Auto VI",
-            1_700_000_000_000,
-        );
-        assert_eq!(
-            activity["application_id"],
-            "1445160676522856458".to_string()
-        );
-        assert_eq!(activity["name"], "Grand Theft Auto VI");
+    fn test_ps5_activity_uses_official_gta_vi_id_and_psn_collage() {
+        let (canonical_id, canonical_name) =
+            canonicalize_ps5_target("999999999999999999", "  gta 6  ");
+        assert_eq!(canonical_id, OFFICIAL_GTA_VI_APP_ID);
+        assert_eq!(canonical_name, OFFICIAL_GTA_VI_NAME);
+
+        let activity = build_ps5_activity(&canonical_id, &canonical_name, 1_700_000_000_000);
+        assert_eq!(activity["application_id"], OFFICIAL_GTA_VI_APP_ID);
+        assert_eq!(activity["name"], OFFICIAL_GTA_VI_NAME);
         assert_eq!(activity["type"], 0);
         assert_eq!(activity["platform"], "ps5");
+        assert_eq!(activity["timestamps"]["start"], 1_700_000_000_000u64);
+        assert_eq!(
+            activity["assets"]["large_image"],
+            OFFICIAL_GTA_VI_PSN_COLLAGE_ASSET
+        );
+        assert_eq!(activity["assets"]["large_text"], OFFICIAL_GTA_VI_NAME);
+        assert!(activity.get("details").is_none());
+        assert!(activity.get("state").is_none());
     }
 
     #[test]

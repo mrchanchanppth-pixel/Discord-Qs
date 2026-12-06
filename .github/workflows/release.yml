@@ -78,23 +78,36 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Refresh Discord detectable game database (with bundled fallback)
+      - name: Refresh Discord detectable game database (preserving PlayStation SKU mappings)
         shell: pwsh
         run: |
-          $tempFile = "src/assets/gamelist.fresh.json"
-          try {
-            Invoke-WebRequest -Uri "https://discord.com/api/v9/applications/detectable" -OutFile $tempFile -TimeoutSec 30 -UseBasicParsing
-            if ((Test-Path $tempFile) -and ((Get-Item $tempFile).Length -gt 10240)) {
-              Move-Item -Path $tempFile -Destination "src/assets/gamelist.json" -Force
-              Write-Host "Updated src/assets/gamelist.json from Discord API."
-            } else {
-              if (Test-Path $tempFile) { Remove-Item $tempFile -Force }
-              Write-Host "Keeping bundled src/assets/gamelist.json fallback."
-            }
-          } catch {
-            if (Test-Path $tempFile) { Remove-Item $tempFile -Force }
-            Write-Host "Discord API unavailable in CI; keeping bundled src/assets/gamelist.json fallback."
-          }
+          node -e "
+            const fs = require('fs');
+            (async () => {
+              const target = 'src/assets/gamelist.json';
+              const existing = JSON.parse(fs.readFileSync(target, 'utf8'));
+              const psMap = new Map();
+              for (const g of existing) {
+                const ps = (g.third_party_skus || []).filter(s => s && String(s.distributor).toLowerCase() === 'playstation');
+                if (ps.length) psMap.set(g.id, ps);
+              }
+              const res = await fetch('https://discord.com/api/v9/applications/detectable');
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              const live = await res.json();
+              if (!Array.isArray(live) || live.length < 1000) throw new Error('Unexpected payload');
+              for (const g of live) {
+                const ps = psMap.get(g.id);
+                if (!ps) continue;
+                g.third_party_skus = g.third_party_skus || [];
+                const seen = new Set(g.third_party_skus.filter(s => String(s.distributor).toLowerCase() === 'playstation').map(s => s.id));
+                for (const s of ps) if (!seen.has(s.id)) g.third_party_skus.push(s);
+              }
+              fs.writeFileSync(target, JSON.stringify(live));
+              console.log('Refreshed detectable catalog:', live.length, 'entries');
+            })().catch(e => {
+              console.log('Keeping bundled src/assets/gamelist.json fallback:', e.message);
+            });
+          "
 
       - name: Build Windows Quest runner binary (src-win.exe)
         shell: pwsh

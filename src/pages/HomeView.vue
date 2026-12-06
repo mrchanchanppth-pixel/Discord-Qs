@@ -144,6 +144,34 @@ const searchResults = computed(() => {
 const gameList = ref<Game[]>([]);
 const selectedGameId = ref<string | null | undefined>(null);
 
+const OFFICIAL_GTA_VI_APP_ID = '1445160676522856458';
+
+function sanitizeSavedHomeGame(g: Game): Game {
+  const normalizedName = (g.name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const isGtaVi =
+    normalizedName === 'grand theft auto vi' ||
+    normalizedName === 'grand theft auto 6' ||
+    normalizedName === 'gta vi' ||
+    normalizedName === 'gta 6' ||
+    g.id === OFFICIAL_GTA_VI_APP_ID;
+
+  return {
+    ...g,
+    id: isGtaVi ? OFFICIAL_GTA_VI_APP_ID : g.id,
+    name: isGtaVi ? 'Grand Theft Auto VI' : g.name,
+    is_custom: isGtaVi ? false : g.is_custom,
+    uid: g.uid || randomString(),
+    is_running: false,
+    executables: (g.executables || []).map((exe: GameExecutable) => ({
+      ...exe,
+      is_running: false,
+    })),
+  };
+}
+
 // Hydrate persisted games if enabled
 onMounted(() => {
   if (!settings.value.persistGames) return;
@@ -152,16 +180,17 @@ onMounted(() => {
     if (!raw) return;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      gameList.value = parsed.map((g: Game) => ({
-        ...g,
-        uid: g.uid || randomString(),
-        is_running: false,
-        executables: (g.executables || []).map((exe: GameExecutable) => ({
-          ...exe,
-          is_running: false,
-        })),
-      }));
+      const seenIds = new Set<string>();
+      const cleaned: Game[] = [];
+      for (const item of parsed as Game[]) {
+        const sanitized = sanitizeSavedHomeGame(item);
+        if (seenIds.has(sanitized.id)) continue;
+        seenIds.add(sanitized.id);
+        cleaned.push(sanitized);
+      }
+      gameList.value = cleaned;
       selectedGameId.value = gameList.value[0]?.uid ?? null;
+      syncPersistedGames();
     }
   } catch {
     // Ignore corrupted storage

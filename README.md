@@ -24,8 +24,8 @@
 **DC Quest** (`DC-Quest`) is a fast, lightweight Windows desktop utility built with **Tauri v2 (Rust + Vue 3 + TypeScript)** that combines two standalone tools in one clean, Discord-style black interface:
 
 - **PC Discord Quest Completion (`Home` Tab):** Simulates running any Discord Verified PC game using a tiny (~130 KB) native Win32 dummy executable. Complete 15-minute gameplay Quests without downloading 80+ GB game installers, launchers, or kernel-level anti-cheats.
-- **PlayStation 5 Status Spoofing (`PlayStation` Tab):** Connects directly to Discord's Gateway WebSocket (`wss://gateway.discord.gg`) and publishes a complete Rich Presence activity (`type`, `application_id`, `name`, `details`, `state`, `timestamps`, and game cover `assets`) so your profile displays the blue PlayStation icon, cover artwork, live elapsed timer, and Recent Activity history—**with no PS5 console, no GPU load, and no local Discord desktop client required**.
-- **21,600+ Official Game Database + Custom App IDs:** Instant fuzzy search across Discord's detectable applications database with prioritized `win32` and `PS5 / PSN` badges, plus direct custom Application ID pinning for newly released titles.
+- **PlayStation 5 Status Spoofing (`PlayStation` Tab):** Connects directly to Discord's Gateway WebSocket (`wss://gateway.discord.gg`) and publishes a clean native PS5 activity (`application_id`, `name`, `type: 0`, `platform: "ps5"`, and `timestamps`) so your profile displays the blue PlayStation icon, official game cover artwork (including Sony's 9-panel PSN Store collage for *Grand Theft Auto VI*), live elapsed timer, and Recent Activity history—**with no PS5 console, no GPU load, and no local Discord desktop client required**.
+- **25,500+ Official Game Database + Custom App IDs:** Instant fuzzy search across Discord's detectable applications database with prioritized `win32` and `PS5 / PSN` badges, plus direct custom Application ID pinning for newly released titles.
 - **Local-Only Token Storage:** Your Discord User Token (used only for PS5 Gateway spoofing) is masked by default and saved strictly on your own PC inside `%APPDATA%\com.mrchanchanppth.discordqs\ps5_auth.json`.
 
 ---
@@ -144,7 +144,7 @@ Compiled artifacts are output to `src-tauri/target/release/dc-quest.exe` and `sr
 
 ## Automated GitHub Releases
 
-Every push to `main`, any `v*` tag push (e.g., `git tag v1.0.4 && git push --tags`), or manual run of **Build & Release Windows (.exe + .zip + Auto-Updater)** executes [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `dc-quest.exe`, package `DC-Quest-win-x64.zip` and `DC-Quest-Setup-x64.exe`, generate the signed `latest.json` updater manifest, and publish them directly to the public [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page. Installed copies update silently from inside the app.
+Every push to `main`, any `v*` tag push (e.g., `git tag v1.0.5 && git push --tags`), or manual run of **Build & Release Windows (.exe + .zip + Auto-Updater)** executes [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `dc-quest.exe`, package `DC-Quest-win-x64.zip` and `DC-Quest-Setup-x64.exe`, generate the signed `latest.json` updater manifest, and publish them directly to the public [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page. Installed copies update silently from inside the app.
 
 ---
 

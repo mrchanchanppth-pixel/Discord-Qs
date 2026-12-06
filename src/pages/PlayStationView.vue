@@ -135,6 +135,53 @@ const GAME_TITLE_ALIASES: Record<string, string> = {
   'grand theft auto 5': 'grand theft auto v',
 };
 
+const OFFICIAL_PS5_STARTER_GAMES: readonly Game[] = [
+  {
+    id: '1445160676522856458',
+    name: 'Grand Theft Auto VI',
+    executables: [],
+    aliases: [],
+    cover_image_hash: '0788ab1237f5801d9f72af6d34665327',
+    icon_hash: '251322eb2a778edc62ecce8d791e3701',
+    third_party_skus: [
+      { distributor: 'playstation', id: 'PPSA01547_00' },
+      { distributor: 'playstation', id: 'PPSA29660_00' },
+      { distributor: 'playstation', id: 'PPSA38500_00' },
+    ],
+    is_custom: false,
+  },
+  {
+    id: '1440131603887296535',
+    name: 'ASTRO BOT',
+    executables: [],
+    aliases: ['Astro Bot'],
+    cover_image_hash: '46dcf910cc031126955de3d5fb6a9cf5',
+    icon_hash: '840e968de8ed1e85e3c2e297c5a8a41a',
+    third_party_skus: [{ distributor: 'playstation', id: 'PPSA21564_00' }],
+    is_custom: false,
+  },
+  {
+    id: '1334583970095960095',
+    name: "Marvel's Spider-Man 2",
+    executables: [],
+    aliases: [],
+    cover_image_hash: 'bb325a72973e9eb34e54a5cfd1186ce0',
+    icon_hash: 'db2f1c75c3311778623866350a465822',
+    third_party_skus: [{ distributor: 'playstation', id: 'PPSA03016_00' }],
+    is_custom: false,
+  },
+  {
+    id: '1286371274003841115',
+    name: 'God of War Ragnarök',
+    executables: [],
+    aliases: ['God of War Ragnarok'],
+    cover_image_hash: 'fef3358559ec8b700b5a371da55b6726',
+    icon_hash: 'aebc964fdd44eae09fe1f84705853c77',
+    third_party_skus: [{ distributor: 'playstation', id: 'PPSA08329_00' }],
+    is_custom: false,
+  },
+];
+
 function normalizeGameTitle(name: string): string {
   const key = name
     .normalize('NFKD')
@@ -146,15 +193,27 @@ function normalizeGameTitle(name: string): string {
 }
 
 function findOfficialGame(entry: Pick<Game, 'id' | 'name'>): Game | undefined {
-  if (gameDB.value.length === 0) return undefined;
+  const titleKey = normalizeGameTitle(entry.name);
+  const catalogPool: readonly Game[] =
+    gameDB.value.length > 0
+      ? [...OFFICIAL_PS5_STARTER_GAMES, ...gameDB.value]
+      : OFFICIAL_PS5_STARTER_GAMES;
 
-  const byId = gameDB.value.find((candidate) => candidate.id === entry.id);
+  // Always force any GTA VI entry (regardless of stale custom ID) to resolve
+  // to Discord's official detectable GTA VI entry immediately on startup/sync.
+  if (titleKey === 'grand theft auto vi' || entry.id === '1445160676522856458') {
+    const officialGta6 =
+      gameDB.value.find((candidate) => candidate.id === '1445160676522856458') ??
+      OFFICIAL_PS5_STARTER_GAMES[0];
+    return officialGta6;
+  }
+
+  const byId = catalogPool.find((candidate) => candidate.id === entry.id);
   if (byId) return byId;
 
-  const titleKey = normalizeGameTitle(entry.name);
   if (!titleKey) return undefined;
 
-  const candidates = gameDB.value.filter((candidate) =>
+  const candidates = catalogPool.filter((candidate) =>
     [candidate.name, ...(candidate.aliases ?? [])]
       .map(normalizeGameTitle)
       .includes(titleKey)
@@ -566,19 +625,32 @@ async function handleStopSpoof() {
 let unlistenSpoofStatus: UnlistenFn | null = null;
 
 onMounted(async () => {
-  // Hydrate pinned PS5 games
-  if (settings.value.persistGames && typeof localStorage !== 'undefined') {
+  // Hydrate pinned PS5 games (or seed official starter titles on first launch)
+  if (typeof localStorage !== 'undefined') {
     try {
       const raw = localStorage.getItem(SAVED_PS5_GAMES_KEY);
-      if (raw) {
+      if (raw !== null && settings.value.persistGames) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          ps5Games.value = parsed.map((g: Game) => ({
-            ...g,
-            uid: g.uid || randomString(),
-          }));
+        if (Array.isArray(parsed)) {
+          ps5Games.value = parsed.map((g: Game) =>
+            canonicalizePs5Game({
+              ...g,
+              uid: g.uid || randomString(),
+            })
+          );
           selectedGameUid.value = ps5Games.value[0]?.uid ?? null;
         }
+      } else if (raw === null) {
+        ps5Games.value = OFFICIAL_PS5_STARTER_GAMES.map((g) => ({
+          ...g,
+          uid: randomString(),
+          executables: [...g.executables],
+          aliases: [...(g.aliases ?? [])],
+          third_party_skus: [...(g.third_party_skus ?? [])],
+          is_custom: false,
+        }));
+        selectedGameUid.value = ps5Games.value[0]?.uid ?? null;
+        syncPersistedPs5Games();
       }
     } catch {
       // Ignore invalid JSON
