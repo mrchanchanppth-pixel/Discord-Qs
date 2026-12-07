@@ -1,16 +1,16 @@
 <div align="center">
-  <img src="./public/logo.svg" alt="DC Quest Logo" width="72" height="72" />
+  <img src="./public/logo.svg" alt="DC Quest Logo" width="80" height="80" />
   <h1>DC Quest</h1>
-  <p><strong>Complete PC Discord Quests without downloading massive games &amp; display PlayStation 5 ("Playing on PlayStation") status with zero console or GPU overhead.</strong></p>
+  <p><strong>All-in-one Discord Presence Manager for Windows — PlayStation 5 Console Presence, 4x Busy Game Activity Badge Leveling, HypeSquad House Switcher &amp; Lightweight PC Quest Completion.</strong></p>
 
   <p>
+    <a href="https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest">
+      <img src="https://img.shields.io/github/v/release/mrchanchanppth-pixel/Discord-Qs?style=flat-square&label=Download%20Latest" alt="Latest Release" />
+    </a>
     <a href="https://github.com/mrchanchanppth-pixel/Discord-Qs/actions/workflows/release.yml">
       <img src="https://img.shields.io/github/actions/workflow/status/mrchanchanppth-pixel/Discord-Qs/release.yml?style=flat-square&label=Windows%20Build" alt="Windows Build Status" />
     </a>
-    <a href="https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest">
-      <img src="https://img.shields.io/github/v/release/mrchanchanppth-pixel/Discord-Qs?style=flat-square&label=Latest%20Release" alt="Latest Release" />
-    </a>
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D4?style=flat-square" alt="Platform Windows 10/11" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D4?style=flat-square" alt="Windows 10/11 x64" />
     <a href="./LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-4F46E5?style=flat-square" alt="MIT License" />
     </a>
@@ -19,135 +19,139 @@
 
 ---
 
-## Overview & Features
+## What DC Quest Does
 
-**DC Quest** (`DC-Quest`) is a fast, lightweight Windows desktop utility built with **Tauri v2 (Rust + Vue 3 + TypeScript)** that combines two standalone tools in one clean, Discord-style black interface:
+**DC Quest** (`v2.0.1`) is a lightweight Windows desktop app built with **Tauri v2 (Rust + Vue 3 + TypeScript)** that gives you four Discord tools inside one clean dark interface—with zero heavy downloads and zero GPU load:
 
-- **PC Discord Quest Completion (`Home` Tab):** Simulates running any Discord Verified PC game using a tiny (~130 KB) native Win32 dummy executable. Complete 15-minute gameplay Quests without downloading 80+ GB game installers, launchers, or kernel-level anti-cheats.
-- **PlayStation 5 Status Spoofing (`PlayStation` Tab):** Connects directly to Discord's Gateway WebSocket (`wss://gateway.discord.gg`) and publishes a clean native PS5 activity (`application_id`, `name`, `type: 0`, `platform: "ps5"`, `timestamps`, and `assets.large_image`) with zero extra `details` or `state` lines—dynamically resolving official full-bleed cover artwork for all PS5 titles (including Sony's 9-panel PSN Store collage for *Grand Theft Auto VI*) **with no PS5 console, no GPU load, and no local Discord desktop client required**.
-- **25,500+ Official Game Database + Custom App IDs:** Instant fuzzy search across Discord's detectable applications database with prioritized `win32` and `PS5 / PSN` badges, plus direct custom Application ID pinning for newly released titles.
-- **Local-Only Token Storage:** Your Discord User Token (used only for PS5 Gateway spoofing) is masked by default and saved strictly on your own PC inside `%APPDATA%\com.mrchanchanppth.discordqs\ps5_auth.json`.
-
----
-
-## App Preview
-
-### 1. PC Quest Completion (`Home` View)
-Search verified Discord games, prioritize `win32` executables, and start or stop lightweight simulated processes in one click:
-
-![Home View](./screenshots/home.png)
-
-### 2. PlayStation 5 Status Spoofing (`PlayStation` View)
-Pin official PlayStation games or custom Application IDs and broadcast live **"Playing on PlayStation"** presence directly over Discord's Gateway:
-
-![PlayStation View](./screenshots/playstation.png)
-
-### 3. Settings & Masked Token Configuration (`Settings` View)
-Save your Discord User Token with Show/Hide masking and customize dark mode, `win32` filtering, and session persistence:
-
-![Settings View](./screenshots/settings.png)
+1. **PlayStation Console Presence (`PlayStation` Tab):** Displays native **"Playing on PlayStation"** (`PS5`) status and official game cover art on your Discord profile—no PlayStation 5 console and no local Discord desktop app required.
+2. **Busy Game & Activity Badges (`Busy Game` Tab):**
+   - **Game Time (`4x Speed`):** Runs 4 verified PC games simultaneously so your playtime hours progress **4x faster** across Tiers 1–10 (`Casual` 1h → `Eternal` 5,000h) or any custom target hours.
+   - **Game Variety:** Cycles automatically through up to 100 verified Discord PC game IDs (`3 seconds` per game) across Tiers 1–10 (`Sampler` → `Universalist`).
+   - **Streaming Time:** Broadcasts Discord Gateway `type: 1` Live Streaming presence across Tiers 1–10 (`Newcomer` → `Phenomenon`) or custom hours.
+   - **HypeSquad House Switcher:** Switch between **Bravery**, **Brilliance**, **Balance**, or **Remove Badge** in a single click, with a live Discord SVG badge & tier banner preview.
+3. **PC Discord Quest Runner (`Home` Tab):** Completes 15-minute PC Discord Quests using a tiny (~130 KB) dummy process so you never have to install 80+ GB games.
 
 ---
 
-## Quick Start Guide
+## Visual App Preview
 
-1. Go to the [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page (`https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest`) and download **[`DC-Quest-win-x64.zip`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/DC-Quest-win-x64.zip)** (portable archive) or **[`DC-Quest-Setup-x64.exe`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/DC-Quest-Setup-x64.exe)** (installer with silent in-app auto-updates).
-2. If using the portable `.zip`, extract the **entire folder** to a standard writable location such as `Desktop\DC-Quest` or `Documents\DC-Quest`:
-   ```text
-   DC-Quest-win-x64/
-   ├── DC-Quest.exe            # Main application
-   ├── data/
-   │   └── src-win.exe         # Lightweight dummy process runner (keep alongside DC-Quest.exe)
-   └── games/                  # Created automatically when launching PC Quest executables
-   ```
-   > **Note:** Avoid placing the portable folder inside `C:\Program Files\` so the app can create simulated game folders under `games\` without requiring Administrator elevation. Microsoft Edge WebView2 (pre-installed on Windows 10/11) is used for the UI.
-3. Double-click **`DC-Quest.exe`** to launch the app.
+### PlayStation Console Presence (`PlayStation` Tab)
+![PlayStation Tab](./docs/screenshots/playstation-tab.png)
+
+### Busy Game — 4x Game Time, Variety, Streaming & HypeSquad (`Busy Game` Tab)
+![Busy Game Tab](./docs/screenshots/busy-game-tab.png)
+
+### One-Time Token Setup (`Settings` Guide)
+![Settings Guide](./docs/screenshots/settings-guide.png)
 
 ---
 
-## How to Complete PC Discord Quests
+## Step-by-Step Installation & Usage Guide (Beginner Friendly)
 
-1. Open your **Discord Desktop App** and accept the Quest under **User Settings -> Gift Inventory / Quests**.
-2. Open **DC Quest** and stay on the **`Home`** tab.
-3. Type the game's name in the search bar and click **`+ Add`**.
-4. Select the game in the left **Games** list, then click **`Play`** next to its prioritized `win32` executable on the right.
-5. Verify in Discord that your status shows you playing the game. Once your Quest progress reaches 100% (usually 15 minutes), click **`Stop`**.
+Follow these 4 simple steps from start to finish—even if this is your very first time installing a GitHub desktop app.
+
+### Step 1: Download the Installer (`DC-Quest-Setup-x64.exe`)
+
+1. Open the official [**DC Quest Releases Page**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest).
+2. Under **Assets**, click **[`DC-Quest-Setup-x64.exe`](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest/download/DC-Quest-Setup-x64.exe)** to download the Windows installer to your `Downloads` folder.
+   *(Prefer a portable folder instead? You can also download `DC-Quest-win-x64.zip`, right-click -> **Extract All...**, and open `DC-Quest.exe`.)*
 
 ---
 
-## How to Use PS5 Spoofing
+### Step 2: Run the Setup Wizard & Pass Windows SmartScreen
 
-The **`PlayStation`** tab authenticates directly with Discord's Gateway WebSocket to broadcast native PlayStation 5 (`ps5`) presence—no local Discord desktop client is needed.
+Because **DC Quest** is an independent open-source tool without a paid corporate Microsoft certificate, Windows may show a blue *"Windows protected your PC"* popup the first time you open the installer. This is normal:
+
+1. Double-click **`DC-Quest-Setup-x64.exe`** in your `Downloads` folder.
+2. If the blue **Windows protected your PC** window appears:
+   - Click **`More info`** (underneath the text).
+   - Click the **`Run anyway`** button that appears at the bottom.
+3. Follow the quick Setup Wizard and click **Finish** to launch **DC Quest**.
+4. **Where to find the installed app anytime:**
+   - Use the **DC Quest** shortcut placed on your **Desktop** or in the **Windows Start Menu**.
+   - Or open the installed program folder directly by pressing **`Win + R`**, pasting `%LocalAppData%\DC Quest\`, and pressing **`Enter`**.
+
+---
+
+### Step 3: Get Your Discord Token & Save It Once in `Settings`
+
+To use the **`PlayStation`** and **`Busy Game`** tabs, DC Quest needs your Discord Token saved once on your PC. *(Your token stays masked and is stored strictly on your own computer inside `%APPDATA%\com.mrchanchanppth.discordqs\ps5_auth.json`—you never have to type it again.)*
 
 > [!CAUTION]
-> **Keep Your Token Private:** Your Discord User Token grants full access to your Discord account. Never share it with anyone or commit it online. This app stores it exclusively on your own machine (`%APPDATA%\com.mrchanchanppth.discordqs\ps5_auth.json`) and only transmits it over TLS to `wss://gateway.discord.gg`. Use custom presence tools responsibly and at your own discretion.
+> **Keep your Discord Token private.** Anyone with your token can access your Discord account. Never share screenshots of an unmasked token with others.
 
-### Step 1: Retrieve Your Discord User Token via Browser DevTools
-
-1. Open [https://discord.com/app](https://discord.com/app) in Chrome, Edge, or Brave and sign in to your Discord account.
-2. Press **`F12`** (or **`Ctrl + Shift + I`**) to open **Developer Tools**.
-3. **Method A — DevTools Console (Fastest):**
-   - Click the **Console** tab at the top of DevTools.
-   - *(If Chrome/Edge prompts you before pasting, type `allow pasting` and press `Enter`—only do this for code you inspect yourself.)*
-   - Run the following snippet to print your current session token into the console:
-     ```js
-     (webpackChunkdiscord_app.push([[''],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m).find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken()
-     ```
-   - Copy the returned token string (surrounding quotation marks are stripped automatically when saving).
-4. **Method B — DevTools Network Tab (Alternative):**
-   - Click the **Network** tab in DevTools and type `/api` in the filter box.
-   - Click any channel or refresh (`F5`), select a request such as `library` or `@me`, scroll to **Request Headers**, and copy the **` authorization`** header value.
-
-### Step 2: Save Your Token in `Settings`
-
-1. In **DC Quest**, click **`Settings`** in the top-right navigation bar.
-2. Paste your token into the **Discord User Token** field (use the **eye icon** to verify it if needed).
-3. Click **`Save Token`**—you will see a green **`✓ Token saved securely on this device.`** confirmation and a masked preview badge. Click **`Done`**.
-
-### Step 3: Start PlayStation 5 Presence
-
-1. Click the **`PlayStation`** tab in the top navigation bar.
-2. Add a game in the left **PS5 Games** panel:
-   - **Official Game Search:** Type any game title (e.g., `Overwatch`, `Elden Ring`, `Fortnite`) or paste an Application ID and click **`+ Add`**.
-   - **Custom Game / App ID:** Click **`+ Custom ID`**, enter any custom **Game Name** and numeric **Discord Application ID**, and click **`+ Pin Game`**.
-3. Select the pinned game and click **`Start PS5 Spoof`**.
-4. Once **Gateway Status** switches to a green **`Connected`** badge, your Discord profile will show the blue PlayStation icon, game cover artwork, and **"Playing on PlayStation"** with a live elapsed timer. Click **`Stop Spoof`** anytime to clear the status immediately.
+1. Open [https://discord.com/app](https://discord.com/app) in **Chrome**, **Edge**, or **Brave** and log in to Discord.
+2. Press **`F12`** (or **`Ctrl + Shift + I`**) on your keyboard to open **Developer Tools**, then click the **`Console`** tab at the top.
+3. *(If your browser says pasting is blocked, type `allow pasting` and press **`Enter`**.)*
+4. Paste the line below into the Console and press **`Enter`**:
+   ```js
+   (webpackChunkdiscord_app.push([[''],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m).find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken()
+   ```
+5. Copy the token text printed in the Console.
+6. Switch back to **DC Quest**, click **`Settings`** in the top-right corner, paste your token into **Discord User Token**, and click **`Save Token`**.
+7. Once you see **`✓ Token saved securely on this device.`**, close the Settings window—you are ready to go!
 
 ---
 
-## Building from Source
+### Step 4: Start `PlayStation` Presence or `Busy Game` Leveling
+
+#### Option A — Display "Playing on PlayStation" (`PlayStation` Tab)
+1. Click **`PlayStation`** in the top bar.
+2. Select a pinned PS5 title on the left (such as *Grand Theft Auto VI* or *ASTRO BOT*), or search over 25,500 official Discord games and click **`+ Add`**.
+3. Click the blue **`Start PS5 Spoof`** button on the right.
+4. When **Gateway Status** turns green (**`Connected`**), your Discord profile immediately displays **"Playing on PlayStation"** with official game cover art. Click **`Stop Spoof`** whenever you want to turn it off.
+
+#### Option B — Level Badges & Switch HypeSquad (`Busy Game` Tab)
+1. Click **`Busy Game`** in the top bar.
+2. Choose one of the 4 modes on the left:
+   - **`Game Time (4x Speed)`:** Pick a target tier (`Tier 1` through `Tier 10`) or type any number into **Custom Target Hours**, check the badge preview and real-time estimate on the right, and click **`Start Busy Game`**.
+   - **`Game Variety`:** Pick your target tier (`2` up to `100` verified games) and click **`Start Busy Game`**—it cycles through every game automatically at 3 seconds per game and stops cleanly at `100%`.
+   - **`Streaming Time`:** Pick your target streaming tier or enter **Custom Target Hours**, then click **`Start Busy Game`**.
+   - **`HypeSquad House`:** Click **`Bravery`**, **`Brilliance`**, **`Balance`**, or **`Remove Badge`** on the left to update your Discord profile badge immediately.
+3. While a session is running, watch the live **`%` progress bar** and **`Elapsed Time`** counter on the right, or click the red **`Stop`** button anytime.
+
+#### Option C — Complete a PC Discord Quest (`Home` Tab)
+1. Accept the Quest inside your **Discord Desktop App** (**User Settings -> Quests**).
+2. In **DC Quest**, stay on the **`Home`** tab, search for the Quest game, and click **`+ Add`**.
+3. Select the game on the left and click **`Play`** on its `win32` executable on the right until your Discord Quest reaches `100%`, then click **`Stop`**.
+
+---
+
+## Updating Screenshots (`docs/screenshots/`)
+
+The screenshots embedded in this guide live in [`docs/screenshots/`](./docs/screenshots/):
+- `docs/screenshots/playstation-tab.png` — `PlayStation` tab view
+- `docs/screenshots/busy-game-tab.png` — `Busy Game` tab with SVG Badge & Tier Banner preview
+- `docs/screenshots/settings-guide.png` — `Settings` modal showing masked token setup
+
+To refresh any screenshot after a UI customization, drop a replacement PNG with the same filename into `docs/screenshots/`.
+
+---
+
+## Building from Source (For Developers)
 
 ### Prerequisites
 - **Node.js** 20+ and **pnpm** (`npm install -g pnpm`)
-- **Rust** stable toolchain (`rustup` with MSVC build tools on Windows)
+- **Rust** stable toolchain (`rustup` with MSVC C++ Build Tools on Windows)
 
-### Build Commands
-
+### Commands
 ```powershell
-# 1. Install frontend dependencies
+# 1. Install frontend packages
 pnpm install
 
-# 2. Compile the lightweight Windows Quest runner and copy to Tauri resources
+# 2. Build the lightweight Windows Quest dummy runner
 pnpm build:runner:win
 Copy-Item src-win/target/release/src-win.exe src-tauri/resources/src-win.exe -Force
 
-# 3. Run in development mode
+# 3. Launch in development mode
 pnpm tauri dev
 
-# 4. Build production Windows .exe and installer
-npm run tauri build
+# 4. Build production Windows installer
+pnpm tauri build
 ```
-
-Compiled artifacts are output to `src-tauri/target/release/dc-quest.exe` and `src-tauri/target/release/bundle/nsis/`.
-
----
-
-## Automated GitHub Releases
-
-Every push to `main`, any `v*` tag push (e.g., `git tag v1.0.7 && git push --tags`), or manual run of **Build & Release Windows (.exe + .zip + Auto-Updater)** executes [`.github/workflows/release.yml`](./.github/workflows/release.yml) on `windows-latest` to compile `dc-quest.exe`, package `DC-Quest-win-x64.zip` and `DC-Quest-Setup-x64.exe`, generate the signed `latest.json` updater manifest, and publish them directly to the public [**Latest Release**](https://github.com/mrchanchanppth-pixel/Discord-Qs/releases/latest) page. Installed copies update silently from inside the app.
 
 ---
 
 ## Disclaimer & License
 
-This software is provided for personal and educational use under the [MIT License](./LICENSE). Discord and PlayStation are trademarks of their respective owners; this project is an independent utility and is not affiliated with or endorsed by Discord Inc. or Sony Interactive Entertainment.
+Released under the [MIT License](./LICENSE) for personal and educational use. Discord and PlayStation are trademarks of their respective owners; **DC Quest** is an independent open-source utility and is not affiliated with or endorsed by Discord Inc. or Sony Interactive Entertainment.

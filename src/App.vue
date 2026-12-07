@@ -5,6 +5,7 @@ import { Pages, useGlobalState } from './composables/app-state';
 import HomeView from './pages/HomeView.vue';
 import PlayStationView from './pages/PlayStationView.vue';
 import Playground from './pages/Playground.vue';
+import BusyGameView from './pages/BusyGameView.vue';
 
 const appState = useGlobalState();
 const { page } = appState;
@@ -111,6 +112,7 @@ onUnmounted(() => {
     <HomeView v-show="page === Pages.HOME" />
     <PlayStationView v-show="page === Pages.PLAYSTATION" />
     <Playground v-show="page === Pages.PLAYGROUND" />
+    <BusyGameView v-show="page === Pages.BUSY_GAME" />
   </MainLayout>
 </template>
 

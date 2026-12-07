@@ -1,6 +1,6 @@
 [package]
 name = "dc-quest"
-version = "1.0.7"
+version = "2.0.1"
 description = "DC Quest - Discord Quest & PlayStation Presence Manager"
 authors = ["mrchanchanppth-pixel"]
 repository = "https://github.com/mrchanchanppth-pixel/Discord-Qs"

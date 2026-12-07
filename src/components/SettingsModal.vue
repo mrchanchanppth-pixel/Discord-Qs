@@ -174,7 +174,7 @@ function toggleSetting(key: keyof AppSettings) {
                   id="settings-token-heading"
                   class="text-xs font-semibold text-slate-500 dark:text-slate-400"
                 >
-                  PlayStation 5 Authentication
+                  Discord Account Authentication
                 </h3>
                 <span
                   v-if="hasDiscordToken"
@@ -200,7 +200,7 @@ function toggleSetting(key: keyof AppSettings) {
                     Discord User Token
                   </label>
                   <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                    Required for PlayStation 5 Gateway spoofing. Stored locally in your PC app config.
+                    Used automatically by PlayStation 5 and Busy Game modes. Saved strictly on your own PC.
                   </p>
                 </div>
 

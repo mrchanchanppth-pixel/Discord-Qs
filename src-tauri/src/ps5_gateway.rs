@@ -69,20 +69,35 @@ impl Default for Ps5SpoofStatus {
     }
 }
 
-enum GatewayCommand {
-    UpdateGame {
-        app_id: String,
-        game_name: String,
-        started_at_ms: u64,
-        large_image_asset: Option<String>,
-    },
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GatewayOwner {
+    None,
+    Ps5Spoof,
+    BadgeLeveling,
+}
+
+pub(crate) enum GatewayCommand {
+    UpdateActivities { activities: Vec<Value> },
     Stop,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum GatewayLifecycleEvent {
+    Connecting,
+    Connected { username: Option<String> },
+    Reconnecting,
+    FatalError(String),
 }
 
 struct Ps5SpoofManager {
     session_id_counter: u64,
+    owner: GatewayOwner,
     active_token: Option<String>,
+    active_device: &'static str,
+    gateway_connected: bool,
+    connected_username: Option<String>,
     control_tx: Option<mpsc::UnboundedSender<GatewayCommand>>,
+    badge_lifecycle_tx: Option<mpsc::UnboundedSender<GatewayLifecycleEvent>>,
     status: Ps5SpoofStatus,
 }
 
@@ -90,8 +105,13 @@ impl Default for Ps5SpoofManager {
     fn default() -> Self {
         Self {
             session_id_counter: 0,
+            owner: GatewayOwner::None,
             active_token: None,
+            active_device: "ps5",
+            gateway_connected: false,
+            connected_username: None,
             control_tx: None,
+            badge_lifecycle_tx: None,
             status: Ps5SpoofStatus::default(),
         }
     }
@@ -151,7 +171,7 @@ fn resolve_auth_file_path(handle: &AppHandle) -> Result<PathBuf, String> {
     Ok(config_dir.join(AUTH_CONFIG_FILENAME))
 }
 
-fn read_persisted_token(handle: &AppHandle) -> Result<String, String> {
+pub(crate) fn read_persisted_token(handle: &AppHandle) -> Result<String, String> {
     {
         let guard = get_token_cache()
             .lock()
@@ -180,6 +200,26 @@ fn read_persisted_token(handle: &AppHandle) -> Result<String, String> {
     }
 
     Ok(normalized)
+}
+
+pub(crate) fn resolve_saved_or_override_token(
+    handle: &AppHandle,
+    token_override: Option<String>,
+) -> Result<String, String> {
+    let resolved = match token_override
+        .map(|t| normalize_token(&t))
+        .filter(|t| !t.is_empty())
+    {
+        Some(provided) => provided,
+        None => read_persisted_token(handle)?,
+    };
+    if resolved.is_empty() {
+        return Err(
+            "No Discord User Token saved. Open Settings and save your Discord User Token first."
+                .to_string(),
+        );
+    }
+    Ok(resolved)
 }
 
 #[tauri::command]
@@ -241,29 +281,226 @@ pub fn get_ps5_spoof_status() -> Result<Ps5SpoofStatus, String> {
     Ok(guard.status.clone())
 }
 
-fn update_and_emit_status<F>(
+fn notify_gateway_lifecycle(
     handle: &AppHandle,
     session_id: u64,
-    mutator: F,
-) -> Option<Ps5SpoofStatus>
-where
-    F: FnOnce(&mut Ps5SpoofStatus),
-{
-    let updated = {
-        let mut guard = get_spoof_manager().lock().ok()?;
+    event: GatewayLifecycleEvent,
+) -> bool {
+    let mut ps5_to_emit: Option<Ps5SpoofStatus> = None;
+    let mut badge_tx_and_evt: Option<(
+        mpsc::UnboundedSender<GatewayLifecycleEvent>,
+        GatewayLifecycleEvent,
+    )> = None;
+
+    {
+        let mut guard = match get_spoof_manager().lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
         if guard.session_id_counter != session_id {
-            return None;
+            return false;
         }
-        mutator(&mut guard.status);
-        if !guard.status.is_active {
+
+        match &event {
+            GatewayLifecycleEvent::Connecting => {
+                guard.gateway_connected = false;
+            }
+            GatewayLifecycleEvent::Connected { username } => {
+                guard.gateway_connected = true;
+                if username.is_some() {
+                    guard.connected_username = username.clone();
+                }
+            }
+            GatewayLifecycleEvent::Reconnecting => {
+                guard.gateway_connected = false;
+            }
+            GatewayLifecycleEvent::FatalError(_) => {
+                guard.gateway_connected = false;
+                guard.control_tx = None;
+                guard.active_token = None;
+                guard.badge_lifecycle_tx = None;
+            }
+        }
+
+        match guard.owner {
+            GatewayOwner::Ps5Spoof => {
+                match event {
+                    GatewayLifecycleEvent::Connecting => {
+                        guard.status.state = SpoofConnectionState::Connecting;
+                        guard.status.is_active = true;
+                    }
+                    GatewayLifecycleEvent::Connected { username } => {
+                        guard.status.state = SpoofConnectionState::Connected;
+                        guard.status.is_active = true;
+                        guard.status.error = None;
+                        if username.is_some() {
+                            guard.status.username = username;
+                        }
+                    }
+                    GatewayLifecycleEvent::Reconnecting => {
+                        guard.status.state = SpoofConnectionState::Reconnecting;
+                        guard.status.is_active = true;
+                    }
+                    GatewayLifecycleEvent::FatalError(err_msg) => {
+                        guard.status.state = SpoofConnectionState::Error;
+                        guard.status.is_active = false;
+                        guard.status.error = Some(err_msg);
+                        guard.owner = GatewayOwner::None;
+                    }
+                }
+                ps5_to_emit = Some(guard.status.clone());
+            }
+            GatewayOwner::BadgeLeveling => {
+                if let Some(tx) = guard.badge_lifecycle_tx.clone() {
+                    badge_tx_and_evt = Some((tx, event.clone()));
+                }
+                if matches!(event, GatewayLifecycleEvent::FatalError(_)) {
+                    guard.owner = GatewayOwner::None;
+                }
+            }
+            GatewayOwner::None => return false,
+        }
+    }
+
+    if let Some(ps5_snapshot) = ps5_to_emit {
+        let _ = handle.emit(SPOOF_STATUS_EVENT, &ps5_snapshot);
+    }
+    if let Some((tx, evt)) = badge_tx_and_evt {
+        let _ = tx.send(evt);
+    }
+    true
+}
+
+fn finalize_stopped_session(handle: &AppHandle, session_id: u64) {
+    let mut ps5_to_emit: Option<Ps5SpoofStatus> = None;
+    {
+        if let Ok(mut guard) = get_spoof_manager().lock() {
+            if guard.session_id_counter != session_id {
+                return;
+            }
+            let prev_owner = guard.owner;
+            guard.owner = GatewayOwner::None;
             guard.control_tx = None;
             guard.active_token = None;
+            guard.gateway_connected = false;
+            guard.connected_username = None;
+            guard.badge_lifecycle_tx = None;
+            if prev_owner == GatewayOwner::Ps5Spoof {
+                guard.status = Ps5SpoofStatus::default();
+                ps5_to_emit = Some(guard.status.clone());
+            }
         }
-        guard.status.clone()
+    }
+    if let Some(snapshot) = ps5_to_emit {
+        let _ = handle.emit(SPOOF_STATUS_EVENT, &snapshot);
+    }
+}
+
+pub(crate) fn acquire_or_update_badge_gateway_session(
+    handle: &AppHandle,
+    token: String,
+    initial_activities: Vec<Value>,
+) -> Result<
+    (
+        mpsc::UnboundedSender<GatewayCommand>,
+        mpsc::UnboundedReceiver<GatewayLifecycleEvent>,
+    ),
+    String,
+> {
+    let (lifecycle_tx, lifecycle_rx) = mpsc::unbounded_channel();
+    let mut preempted_ps5_status: Option<Ps5SpoofStatus> = None;
+
+    let control_tx = {
+        let mut guard = get_spoof_manager()
+            .lock()
+            .map_err(|_| "Failed to lock Gateway session manager".to_string())?;
+
+        // Reuse already-open desktop (`device: ""`) Gateway connection if token matches
+        if guard.owner == GatewayOwner::BadgeLeveling
+            && guard.active_device.is_empty()
+            && guard.active_token.as_deref() == Some(token.as_str())
+        {
+            if let Some(existing_tx) = guard.control_tx.clone() {
+                if existing_tx
+                    .send(GatewayCommand::UpdateActivities {
+                        activities: initial_activities.clone(),
+                    })
+                    .is_ok()
+                {
+                    guard.badge_lifecycle_tx = Some(lifecycle_tx.clone());
+                    if guard.gateway_connected {
+                        let _ = lifecycle_tx.send(GatewayLifecycleEvent::Connected {
+                            username: guard.connected_username.clone(),
+                        });
+                    } else {
+                        let _ = lifecycle_tx.send(GatewayLifecycleEvent::Connecting);
+                    }
+                    return Ok((existing_tx, lifecycle_rx));
+                }
+            }
+        }
+
+        // Preempt active PS5 spoof cleanly if running
+        if guard.owner == GatewayOwner::Ps5Spoof && guard.status.is_active {
+            guard.status = Ps5SpoofStatus::default();
+            preempted_ps5_status = Some(guard.status.clone());
+        }
+
+        if let Some(prev_tx) = guard.control_tx.take() {
+            let _ = prev_tx.send(GatewayCommand::Stop);
+        }
+
+        guard.session_id_counter = guard.session_id_counter.wrapping_add(1);
+        let session_id = guard.session_id_counter;
+        let (tx, rx) = mpsc::unbounded_channel();
+
+        guard.owner = GatewayOwner::BadgeLeveling;
+        guard.active_token = Some(token.clone());
+        guard.active_device = "";
+        guard.gateway_connected = false;
+        guard.connected_username = None;
+        guard.control_tx = Some(tx.clone());
+        guard.badge_lifecycle_tx = Some(lifecycle_tx.clone());
+
+        let _ = lifecycle_tx.send(GatewayLifecycleEvent::Connecting);
+
+        let task_handle = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            run_gateway_supervisor(
+                task_handle,
+                session_id,
+                token,
+                "",
+                initial_activities,
+                rx,
+            )
+            .await;
+        });
+
+        tx
     };
 
-    let _ = handle.emit(SPOOF_STATUS_EVENT, &updated);
-    Some(updated)
+    if let Some(ps5_snapshot) = preempted_ps5_status {
+        let _ = handle.emit(SPOOF_STATUS_EVENT, &ps5_snapshot);
+    }
+
+    Ok((control_tx, lifecycle_rx))
+}
+
+pub(crate) fn stop_badge_gateway_session() {
+    if let Ok(mut guard) = get_spoof_manager().lock() {
+        if guard.owner == GatewayOwner::BadgeLeveling {
+            if let Some(tx) = guard.control_tx.take() {
+                let _ = tx.send(GatewayCommand::Stop);
+            }
+            guard.session_id_counter = guard.session_id_counter.wrapping_add(1);
+            guard.owner = GatewayOwner::None;
+            guard.active_token = None;
+            guard.gateway_connected = false;
+            guard.connected_username = None;
+            guard.badge_lifecycle_tx = None;
+        }
+    }
 }
 
 fn is_gta_vi_title(raw_name: &str) -> bool {
@@ -435,37 +672,37 @@ pub async fn start_ps5_spoof(
         return Err("Please provide a non-empty game name.".to_string());
     }
 
-    let resolved_token = match token.map(|t| normalize_token(&t)).filter(|t| !t.is_empty()) {
-        Some(provided) => provided,
-        None => read_persisted_token(&handle)?,
-    };
-    if resolved_token.is_empty() {
-        return Err(
-            "No Discord User Token saved. Open Settings and save your Discord User Token first."
-                .to_string(),
-        );
-    }
-    let token = resolved_token;
+    let token = resolve_saved_or_override_token(&handle, token)?;
+
+    // Stop any active Badge Kit leveling task so only one Gateway presence driver owns the token
+    crate::badge_kit::preempt_active_badge_leveling(&handle);
 
     let large_image_asset =
         resolve_official_ps5_cover_asset(&clean_app_id, cover_image_hash.as_deref()).await;
 
     let started_at_ms = current_unix_ms();
+    let initial_activities = vec![build_ps5_activity(
+        &clean_app_id,
+        &clean_game_name,
+        started_at_ms,
+        large_image_asset.as_deref(),
+    )];
 
-    // Check if we already have a live Gateway connection with the exact same token
+    // Check if we already have a live PS5 Gateway connection with the exact same token
     {
         let mut guard = get_spoof_manager()
             .lock()
             .map_err(|_| "Failed to lock PS5 spoof manager".to_string())?;
 
-        if guard.status.is_active && guard.active_token.as_deref() == Some(token.as_str()) {
+        if guard.owner == GatewayOwner::Ps5Spoof
+            && guard.status.is_active
+            && guard.active_device == "ps5"
+            && guard.active_token.as_deref() == Some(token.as_str())
+        {
             if let Some(tx) = guard.control_tx.as_ref() {
                 if tx
-                    .send(GatewayCommand::UpdateGame {
-                        app_id: clean_app_id.clone(),
-                        game_name: clean_game_name.clone(),
-                        started_at_ms,
-                        large_image_asset: large_image_asset.clone(),
+                    .send(GatewayCommand::UpdateActivities {
+                        activities: initial_activities.clone(),
                     })
                     .is_ok()
                 {
@@ -492,14 +729,19 @@ pub async fn start_ps5_spoof(
         let initial_status = Ps5SpoofStatus {
             state: SpoofConnectionState::Connecting,
             is_active: true,
-            app_id: Some(clean_app_id.clone()),
-            game_name: Some(clean_game_name.clone()),
+            app_id: Some(clean_app_id),
+            game_name: Some(clean_game_name),
             started_at_ms: Some(started_at_ms),
             username: None,
             error: None,
         };
 
+        guard.owner = GatewayOwner::Ps5Spoof;
         guard.active_token = Some(token.clone());
+        guard.active_device = "ps5";
+        guard.gateway_connected = false;
+        guard.connected_username = None;
+        guard.badge_lifecycle_tx = None;
         guard.control_tx = Some(tx);
         guard.status = initial_status.clone();
 
@@ -511,10 +753,8 @@ pub async fn start_ps5_spoof(
                 task_handle,
                 session_id,
                 token,
-                clean_app_id,
-                clean_game_name,
-                started_at_ms,
-                large_image_asset,
+                "ps5",
+                initial_activities,
                 rx,
             )
             .await;
@@ -531,12 +771,17 @@ pub async fn stop_ps5_spoof(handle: AppHandle) -> Result<Ps5SpoofStatus, String>
             .lock()
             .map_err(|_| "Failed to lock PS5 spoof manager".to_string())?;
 
-        if let Some(tx) = guard.control_tx.take() {
-            let _ = tx.send(GatewayCommand::Stop);
+        if guard.owner == GatewayOwner::Ps5Spoof {
+            if let Some(tx) = guard.control_tx.take() {
+                let _ = tx.send(GatewayCommand::Stop);
+            }
+            guard.session_id_counter = guard.session_id_counter.wrapping_add(1);
+            guard.owner = GatewayOwner::None;
+            guard.active_token = None;
+            guard.gateway_connected = false;
+            guard.connected_username = None;
         }
 
-        guard.session_id_counter = guard.session_id_counter.wrapping_add(1);
-        guard.active_token = None;
         guard.status = Ps5SpoofStatus::default();
         guard.status.clone()
     };
@@ -589,46 +834,42 @@ pub fn build_ps5_activity(
     })
 }
 
+pub fn build_activities_presence_payload(activities: &[Value]) -> Value {
+    json!({
+        "op": 3,
+        "d": {
+            "since": 0,
+            "activities": activities,
+            "status": "online",
+            "afk": false
+        }
+    })
+}
+
+#[cfg(test)]
 pub fn build_presence_update_payload(
     app_id: &str,
     game_name: &str,
     started_at_ms: u64,
     large_image_asset: Option<&str>,
 ) -> Value {
-    json!({
-        "op": 3,
-        "d": {
-            "since": 0,
-            "activities": [build_ps5_activity(app_id, game_name, started_at_ms, large_image_asset)],
-            "status": "online",
-            "afk": false
-        }
-    })
+    let activity = build_ps5_activity(app_id, game_name, started_at_ms, large_image_asset);
+    build_activities_presence_payload(&[activity])
 }
 
 pub fn build_clear_presence_payload() -> Value {
-    json!({
-        "op": 3,
-        "d": {
-            "since": 0,
-            "activities": [],
-            "status": "online",
-            "afk": false
-        }
-    })
+    build_activities_presence_payload(&[])
 }
 
-pub fn build_identify_payload(
+pub fn build_identify_payload_for_device(
     token: &str,
-    app_id: &str,
-    game_name: &str,
-    started_at_ms: u64,
-    large_image_asset: Option<&str>,
+    device: &str,
+    activities: &[Value],
 ) -> Value {
     let presence = json!({
         "status": "online",
         "since": 0,
-        "activities": [build_ps5_activity(app_id, game_name, started_at_ms, large_image_asset)],
+        "activities": activities,
         "afk": false
     });
 
@@ -641,7 +882,7 @@ pub fn build_identify_payload(
                 "properties": {
                     "os": "Windows",
                     "browser": "Discord Client",
-                    "device": "ps5"
+                    "device": device
                 },
                 "presence": presence
             }
@@ -655,13 +896,25 @@ pub fn build_identify_payload(
                 "properties": {
                     "os": "Windows",
                     "browser": "Discord Client",
-                    "device": "ps5"
+                    "device": device
                 },
                 "presence": presence,
                 "compress": false
             }
         })
     }
+}
+
+#[cfg(test)]
+pub fn build_identify_payload(
+    token: &str,
+    app_id: &str,
+    game_name: &str,
+    started_at_ms: u64,
+    large_image_asset: Option<&str>,
+) -> Value {
+    let activity = build_ps5_activity(app_id, game_name, started_at_ms, large_image_asset);
+    build_identify_payload_for_device(token, "ps5", &[activity])
 }
 
 pub fn build_resume_payload(token: &str, session_id: &str, seq: Option<u64>) -> Value {
@@ -744,10 +997,8 @@ async fn run_gateway_supervisor(
     handle: AppHandle,
     manager_session_id: u64,
     token: String,
-    mut app_id: String,
-    mut game_name: String,
-    mut started_at_ms: u64,
-    mut large_image_asset: Option<String>,
+    device: &'static str,
+    mut activities: Vec<Value>,
     mut control_rx: mpsc::UnboundedReceiver<GatewayCommand>,
 ) {
     let mut resume_session_id: Option<String> = None;
@@ -770,10 +1021,8 @@ async fn run_gateway_supervisor(
             manager_session_id,
             &target_url,
             &token,
-            &mut app_id,
-            &mut game_name,
-            &mut started_at_ms,
-            &mut large_image_asset,
+            device,
+            &mut activities,
             &mut resume_session_id,
             &mut resume_gateway_url,
             &mut last_seq,
@@ -784,17 +1033,15 @@ async fn run_gateway_supervisor(
 
         match outcome {
             SessionOutcome::StoppedByUser => {
-                update_and_emit_status(&handle, manager_session_id, |st| {
-                    *st = Ps5SpoofStatus::default();
-                });
+                finalize_stopped_session(&handle, manager_session_id);
                 return;
             }
             SessionOutcome::FatalError(err_msg) => {
-                update_and_emit_status(&handle, manager_session_id, |st| {
-                    st.state = SpoofConnectionState::Error;
-                    st.is_active = false;
-                    st.error = Some(err_msg);
-                });
+                notify_gateway_lifecycle(
+                    &handle,
+                    manager_session_id,
+                    GatewayLifecycleEvent::FatalError(err_msg),
+                );
                 return;
             }
             SessionOutcome::Reconnect { delay } => {
@@ -805,16 +1052,15 @@ async fn run_gateway_supervisor(
                     Duration::from_secs((consecutive_failures as u64 * 3).min(15))
                 };
 
-                if update_and_emit_status(&handle, manager_session_id, |st| {
-                    st.state = SpoofConnectionState::Reconnecting;
-                    st.is_active = true;
-                })
-                .is_none()
-                {
+                if !notify_gateway_lifecycle(
+                    &handle,
+                    manager_session_id,
+                    GatewayLifecycleEvent::Reconnecting,
+                ) {
                     return;
                 }
 
-                // Wait for backoff while remaining responsive to Stop / UpdateGame commands
+                // Wait for backoff while remaining responsive to Stop / UpdateActivities commands
                 let sleep_fut = tokio::time::sleep(backoff);
                 tokio::pin!(sleep_fut);
 
@@ -823,16 +1069,11 @@ async fn run_gateway_supervisor(
                         _ = &mut sleep_fut => break,
                         cmd = control_rx.recv() => {
                             match cmd {
-                                Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start, large_image_asset: new_asset }) => {
-                                    app_id = new_id;
-                                    game_name = new_name;
-                                    started_at_ms = new_start;
-                                    large_image_asset = new_asset;
+                                Some(GatewayCommand::UpdateActivities { activities: next_activities }) => {
+                                    activities = next_activities;
                                 }
                                 Some(GatewayCommand::Stop) | None => {
-                                    update_and_emit_status(&handle, manager_session_id, |st| {
-                                        *st = Ps5SpoofStatus::default();
-                                    });
+                                    finalize_stopped_session(&handle, manager_session_id);
                                     return;
                                 }
                             }
@@ -850,10 +1091,8 @@ async fn run_single_gateway_connection(
     manager_session_id: u64,
     url: &str,
     token: &str,
-    app_id: &mut String,
-    game_name: &mut String,
-    started_at_ms: &mut u64,
-    large_image_asset: &mut Option<String>,
+    device: &str,
+    activities: &mut Vec<Value>,
     resume_session_id: &mut Option<String>,
     resume_gateway_url: &mut Option<String>,
     last_seq: &mut Option<u64>,
@@ -918,24 +1157,15 @@ async fn run_single_gateway_connection(
 
             cmd = control_rx.recv() => {
                 match cmd {
-                    Some(GatewayCommand::UpdateGame { app_id: new_id, game_name: new_name, started_at_ms: new_start, large_image_asset: new_asset }) => {
-                        *app_id = new_id;
-                        *game_name = new_name;
-                        *started_at_ms = new_start;
-                        *large_image_asset = new_asset;
-                        let presence = build_presence_update_payload(
-                            app_id,
-                            game_name,
-                            *started_at_ms,
-                            large_image_asset.as_deref(),
-                        )
-                        .to_string();
+                    Some(GatewayCommand::UpdateActivities { activities: next_activities }) => {
+                        *activities = next_activities;
+                        let presence = build_activities_presence_payload(activities).to_string();
                         if write.send(Message::Text(presence.into())).await.is_err() {
                             return SessionOutcome::Reconnect { delay: Duration::from_secs(1) };
                         }
                     }
                     Some(GatewayCommand::Stop) | None => {
-                        // Clear active PS5 presence immediately before closing socket
+                        // Clear active presence immediately before closing socket
                         let clear_msg = build_clear_presence_payload().to_string();
                         let _ = write.send(Message::Text(clear_msg.into())).await;
                         let _ = write.flush().await;
@@ -982,12 +1212,10 @@ async fn run_single_gateway_connection(
                                     let auth_payload = if let Some(existing_sid) = resume_session_id.as_deref() {
                                         build_resume_payload(token, existing_sid, *last_seq)
                                     } else {
-                                        build_identify_payload(
+                                        build_identify_payload_for_device(
                                             token,
-                                            app_id,
-                                            game_name,
-                                            *started_at_ms,
-                                            large_image_asset.as_deref(),
+                                            device,
+                                            activities,
                                         )
                                     };
 
@@ -1024,47 +1252,32 @@ async fn run_single_gateway_connection(
                                             resolved_username = Some(ready.d.user.username);
                                         }
 
-                                        let presence = build_presence_update_payload(
-                                            app_id,
-                                            game_name,
-                                            *started_at_ms,
-                                            large_image_asset.as_deref(),
-                                        )
-                                        .to_string();
+                                        let presence =
+                                            build_activities_presence_payload(activities).to_string();
                                         let _ = write.send(Message::Text(presence.into())).await;
 
-                                        if update_and_emit_status(handle, manager_session_id, |st| {
-                                            st.state = SpoofConnectionState::Connected;
-                                            st.is_active = true;
-                                            st.error = None;
-                                            if resolved_username.is_some() {
-                                                st.username = resolved_username;
-                                            }
-                                        })
-                                        .is_none()
-                                        {
+                                        if !notify_gateway_lifecycle(
+                                            handle,
+                                            manager_session_id,
+                                            GatewayLifecycleEvent::Connected {
+                                                username: resolved_username,
+                                            },
+                                        ) {
                                             let _ = write.close().await;
                                             return SessionOutcome::StoppedByUser;
                                         }
                                     }
                                     Some("RESUMED") => {
                                         *consecutive_failures = 0;
-                                        let presence = build_presence_update_payload(
-                                            app_id,
-                                            game_name,
-                                            *started_at_ms,
-                                            large_image_asset.as_deref(),
-                                        )
-                                        .to_string();
+                                        let presence =
+                                            build_activities_presence_payload(activities).to_string();
                                         let _ = write.send(Message::Text(presence.into())).await;
 
-                                        if update_and_emit_status(handle, manager_session_id, |st| {
-                                            st.state = SpoofConnectionState::Connected;
-                                            st.is_active = true;
-                                            st.error = None;
-                                        })
-                                        .is_none()
-                                        {
+                                        if !notify_gateway_lifecycle(
+                                            handle,
+                                            manager_session_id,
+                                            GatewayLifecycleEvent::Connected { username: None },
+                                        ) {
                                             let _ = write.close().await;
                                             return SessionOutcome::StoppedByUser;
                                         }

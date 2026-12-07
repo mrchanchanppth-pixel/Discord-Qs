@@ -7,6 +7,7 @@ export const Pages = {
   HOME: 'home',
   PLAYSTATION: 'playstation',
   PLAYGROUND: 'playground',
+  BUSY_GAME: 'busy_game',
 } as const
 
 export type Pages = (typeof Pages)[keyof typeof Pages]

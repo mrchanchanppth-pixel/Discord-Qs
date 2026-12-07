@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{path::BaseDirectory, AppHandle, Emitter, Listener, Manager};
 
+mod badge_kit;
 mod ps5_gateway;
 mod rpc;
 mod runner;
@@ -497,7 +498,15 @@ pub fn run() {
             ps5_gateway::get_discord_token_status,
             ps5_gateway::start_ps5_spoof,
             ps5_gateway::stop_ps5_spoof,
-            ps5_gateway::get_ps5_spoof_status
+            ps5_gateway::get_ps5_spoof_status,
+            badge_kit::set_hypesquad_house,
+            badge_kit::get_hypesquad_house,
+            badge_kit::start_game_variety_leveling,
+            badge_kit::start_game_time_leveling,
+            badge_kit::start_streaming_time_leveling,
+            badge_kit::stop_badge_leveling,
+            badge_kit::get_badge_leveling_status,
+            badge_kit::get_badge_kit_presets
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

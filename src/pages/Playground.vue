@@ -1,5 +1,5 @@
 <template>
-  <div class="mx-auto max-w-5xl space-y-4 px-4 py-5 sm:px-5">
+  <div class="w-full space-y-4 px-4 py-5 sm:px-6 lg:px-8">
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs dark:border-dc-border dark:bg-dc-card">
       <div>
         <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Discord RPC Test</h2>

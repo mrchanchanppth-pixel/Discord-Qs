@@ -1,4 +1,4 @@
-name: Build & Release Windows (.exe + .zip + Auto-Updater)
+name: Build & Release Windows (.exe + .zip)
 
 on:
   push:
@@ -134,7 +134,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           if (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
-            Write-Host "TAURI_SIGNING_PRIVATE_KEY configured — building signed NSIS updater installer..."
+            Write-Host "TAURI_SIGNING_PRIVATE_KEY configured — building signed NSIS Windows installer..."
             pnpm tauri build
           } else {
             Write-Host "::warning::TAURI_SIGNING_PRIVATE_KEY secret is not configured yet. Building unsigned release; add TAURI_SIGNING_PRIVATE_KEY in Settings -> Secrets and variables -> Actions and re-run workflow to publish signed latest.json."
@@ -236,16 +236,50 @@ jobs:
           retention-days: 30
           path: release-dist/*
 
-      - name: Publish Public GitHub Release (.exe, .zip & latest.json)
+      - name: Publish Public GitHub Release (.exe & .zip)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: DC Quest ${{ steps.release_meta.outputs.tag }}
           body: |
-            ### Windows 10 / 11 (x64) Downloads & Auto-Update
-            - **Windows Setup Installer (Supports In-App Auto-Updates):** Download and run **`DC-Quest-Setup-x64.exe`**. Future updates install silently with one click inside the app.
-            - **Portable `.zip`:** Download **`DC-Quest-win-x64.zip`**, extract the entire folder to a writable location, and launch **`DC-Quest.exe`**.
+            ## DC Quest ${{ steps.release_meta.outputs.tag }} — Windows 10 / 11 (x64)
+
+            All-in-one Discord Presence Manager combining **PlayStation Console Presence**, **Busy Game (4x Game Time, Game Variety, Streaming & HypeSquad)**, and **Lightweight PC Quest Completion** in a full-width dark desktop workspace.
+
+            ---
+
+            ### 📥 Windows Downloads
+            - **Recommended Installer:** Download and run **`DC-Quest-Setup-x64.exe`** below.
+            - **Portable Archive:** Download **`DC-Quest-win-x64.zip`**, extract the entire folder to a writable location (such as `Desktop\DC-Quest`), and open **`DC-Quest.exe`**.
+
+            ---
+
+            ### ✨ Feature Highlights
+
+            #### 1. PlayStation Console Presence (`PlayStation` Tab)
+            - Broadcast native **"Playing on PlayStation"** (`PS5`) status and official full-bleed game cover artwork directly over Discord Gateway v10—no PlayStation 5 console, no GPU usage, and no local Discord desktop client required.
+            - Instant search across 25,500+ official Discord titles plus custom Application ID pinning.
+
+            ![PlayStation Tab Preview](https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.release_meta.outputs.tag }}/docs/screenshots/playstation-tab.png)
+
+            #### 2. Busy Game — 4x Game Time, Game Variety, Streaming & HypeSquad (`Busy Game` Tab)
+            - **Game Time (`4x Speed`):** Spoofs 4 verified PC titles simultaneously (`4x` progression speed) across Tiers 1–10 (`Casual` 1h → `Eternal` 5,000h) or custom target hours.
+            - **Game Variety:** Cycles up to 100 unique verified desktop Discord game IDs automatically (`3s` per title) across Tiers 1–10 (`Sampler` → `Universalist`).
+            - **Streaming Time:** Broadcasts Discord Gateway `type: 1` Live Streaming activity across Tiers 1–10 (`Newcomer` → `Phenomenon`) or custom target hours.
+            - **HypeSquad House Switcher:** Switch between **Bravery**, **Brilliance**, **Balance**, or **Remove Badge** in one click, paired with live Discord SVG badge & tier banner previews.
+
+            ![Busy Game Tab Preview](https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.release_meta.outputs.tag }}/docs/screenshots/busy-game-tab.png)
+
+            ---
+
+            ### 🚀 Beginner Quick-Start Installation Guide
+            1. Download **`DC-Quest-Setup-x64.exe`** from **Assets** below and double-click it.
+            2. If Windows SmartScreen displays *"Windows protected your PC"*, click **`More info`** → **`Run anyway`**. Once installed, launch **DC Quest** from your **Desktop shortcut** or `%LocalAppData%\DC Quest\`.
+            3. Click **`Settings`** in the top-right corner, paste your Discord Token once, and click **`Save Token`**.
+            4. Open **`PlayStation`** to select a PS5 title and click **`Start PS5 Spoof`**, or open **`Busy Game`** to choose a mode & tier and click **`Start Busy Game`**.
+
+            ![Settings Token Guide](https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.release_meta.outputs.tag }}/docs/screenshots/settings-guide.png)
           draft: false
           prerelease: false
           make_latest: true

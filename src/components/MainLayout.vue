@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { Pages, useGlobalState } from '@/composables/app-state';
 import { useUpdateChecker } from '@/composables/use-update-checker';
 import SettingsModal from './SettingsModal.vue';
@@ -8,16 +9,20 @@ const { page, setPage, settings, isSettingsOpen, openSettings } = appState;
 const {
   isUpdateAvailable,
   availableVersion,
+  isDownloadingUpdate,
+  isReadyToInstall,
   isInstallingUpdate,
   downloadProgress,
   installUpdateAndRestart,
 } = useUpdateChecker();
+
+const updateButtonDisabled = computed(() => isInstallingUpdate.value);
 </script>
 
 <template>
   <div class="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-dc-bg dark:text-slate-100">
-    <header class="z-30 shrink-0 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm dark:border-dc-border dark:bg-dc-panel/95">
-      <div class="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-5">
+    <header class="relative z-30 shrink-0 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm dark:border-dc-border dark:bg-dc-panel/95">
+      <div class="flex h-14 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         <div class="flex min-w-0 items-center gap-2.5">
           <img src="/logo.svg" alt="DC Quest logo" class="h-7 w-7 shrink-0 rounded-lg" />
           <div class="min-w-0 leading-tight">
@@ -32,18 +37,30 @@ const {
 
         <nav aria-label="Main navigation">
           <ul class="flex items-center gap-0.5">
-            <!-- Minimal In-App Auto-Update Button (Hidden unless an update is available) -->
-            <li v-if="isUpdateAvailable" class="mr-1">
+            <!-- Seamless Update Pill with Live Download Progress Bar (Hidden unless update available) -->
+            <li v-if="isUpdateAvailable" class="mr-1.5">
               <button
                 type="button"
-                :disabled="isInstallingUpdate"
-                :title="availableVersion ? `Install update v${availableVersion} and restart` : 'Install update and restart'"
-                class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-500 disabled:opacity-80"
+                :disabled="updateButtonDisabled"
+                :title="
+                  availableVersion
+                    ? isReadyToInstall
+                      ? `Restart to apply update v${availableVersion}`
+                      : `Downloading update v${availableVersion} (${downloadProgress}%)`
+                    : 'Install update and restart'
+                "
+                class="relative inline-flex h-8 min-w-[116px] items-center justify-center gap-1.5 overflow-hidden rounded-lg bg-emerald-700/90 px-3 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-600 disabled:opacity-85"
                 @click="installUpdateAndRestart()"
               >
+                <span
+                  v-if="isDownloadingUpdate || isInstallingUpdate"
+                  aria-hidden="true"
+                  class="pointer-events-none absolute inset-y-0 left-0 bg-emerald-500/55 transition-[width] duration-200 ease-out"
+                  :style="{ width: `${Math.min(100, Math.max(6, downloadProgress))}%` }"
+                />
                 <svg
-                  v-if="isInstallingUpdate"
-                  class="h-3.5 w-3.5 animate-spin text-white"
+                  v-if="isDownloadingUpdate || isInstallingUpdate"
+                  class="relative h-3.5 w-3.5 shrink-0 animate-spin text-white"
                   viewBox="0 0 24 24"
                   fill="none"
                   aria-hidden="true"
@@ -51,14 +68,14 @@ const {
                   <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" />
                   <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
                 </svg>
-                <span v-else class="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                <span>
+                <span v-else class="relative h-1.5 w-1.5 shrink-0 rounded-full bg-white animate-pulse" />
+                <span class="relative">
                   {{
-                    isInstallingUpdate
-                      ? downloadProgress > 0 && downloadProgress < 100
-                        ? `${downloadProgress}%`
-                        : 'Installing...'
-                      : 'Update'
+                    isDownloadingUpdate
+                      ? `Downloading ${downloadProgress}%`
+                      : isInstallingUpdate
+                        ? 'Restarting...'
+                        : 'Restart to Update'
                   }}
                 </span>
               </button>
@@ -126,6 +143,37 @@ const {
                 Playground
               </button>
             </li>
+            <li>
+              <button
+                type="button"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors"
+                :class="
+                  page === Pages.BUSY_GAME
+                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                "
+                @click="setPage(Pages.BUSY_GAME)"
+              >
+                <svg
+                  class="h-4 w-4 shrink-0"
+                  :class="
+                    page === Pages.BUSY_GAME
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                  "
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+                </svg>
+                <span>Busy Game</span>
+              </button>
+            </li>
             <li aria-hidden="true" class="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" />
             <li>
               <button
@@ -150,6 +198,22 @@ const {
             </li>
           </ul>
         </nav>
+      </div>
+
+      <!-- Thin Seamless Update Download Progress Bar -->
+      <div
+        v-if="isUpdateAvailable && (isDownloadingUpdate || isInstallingUpdate)"
+        role="progressbar"
+        aria-label="Update download progress"
+        :aria-valuenow="downloadProgress"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        class="h-0.5 w-full overflow-hidden bg-emerald-950/30"
+      >
+        <div
+          class="h-full bg-emerald-400 transition-[width] duration-200 ease-out"
+          :style="{ width: `${downloadProgress}%` }"
+        />
       </div>
     </header>
 

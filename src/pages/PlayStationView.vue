@@ -701,7 +701,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="max-w-5xl mx-auto px-5 py-5">
+  <div class="w-full px-4 py-5 sm:px-6 lg:px-8">
     <!-- Two-Column Layout Mirroring HomeView -->
     <div class="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2">
       <!-- Left Column: Search + Custom App ID + Pinned PS5 Games -->

@@ -546,7 +546,7 @@ provide<GameActionsProvider>(GameActionsKey, {
 </script>
 
 <template>
-  <div class="max-w-5xl mx-auto px-5 py-5">
+  <div class="w-full px-4 py-5 sm:px-6 lg:px-8">
     <!-- RPC / Selection Dialog -->
     <dialog
       id="dialog"
