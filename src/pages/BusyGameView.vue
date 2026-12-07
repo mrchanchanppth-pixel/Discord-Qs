@@ -542,6 +542,26 @@ const bannerSurfaceClasses = computed(() => {
   }
 });
 
+const badgeImageSrc = computed<string | null>(() => {
+  const clampTier = (n: number) => Math.min(10, Math.max(1, Math.round(n || 1)));
+  switch (badgeBannerPreview.value.kind) {
+    case 'hypesquad_bravery':
+      return '/badges/hypesquad/bravery.png';
+    case 'hypesquad_brilliance':
+      return '/badges/hypesquad/brilliance.png';
+    case 'hypesquad_balance':
+      return '/badges/hypesquad/balance.png';
+    case 'hypesquad_none':
+      return null;
+    case 'activity_game_time':
+      return `/badges/game_time/t${clampTier(resolvedGameTimeTarget.value.visualTier)}.png`;
+    case 'activity_variety':
+      return `/badges/game_variety/t${clampTier(resolvedVarietyTarget.value.visualTier)}.png`;
+    default:
+      return `/badges/streaming/t${clampTier(resolvedStreamingTarget.value.visualTier)}.png`;
+  }
+});
+
 const preStartSummary = computed(() => {
   switch (selectedMode.value) {
     case 'game_time': {
@@ -1085,7 +1105,7 @@ onUnmounted(() => {
         </div>
 
         <!-- 4 Clean Text-Only Selectable Mode Cards -->
-        <div role="radiogroup" aria-label="Busy Game mode" class="space-y-2 mb-4">
+        <div role="radiogroup" aria-label="Busy Game mode" class="space-y-2">
           <button
             v-for="mode in modeCards"
             :key="mode.id"
@@ -1127,8 +1147,8 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <!-- Mode-Specific Configuration Controls -->
-        <div class="mt-auto rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-dc-border dark:bg-slate-950/50 space-y-3">
+        <!-- Mode-Specific Configuration Controls (same unified card, divided by a subtle rule) -->
+        <div class="mt-3.5 min-h-[196px] space-y-3 border-t border-slate-200/80 pt-3.5 dark:border-dc-border">
           <!-- Mode 1: Game Time (4x Speed) Tier & Aligned Custom Hours Input -->
           <template v-if="selectedMode === 'game_time'">
             <div class="space-y-1.5">
@@ -1202,7 +1222,7 @@ onUnmounted(() => {
             </div>
 
             <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Cycles clean text-verified desktop Discord game IDs automatically at {{ VARIETY_STEP_SECONDS }} seconds per title.
+              Cycles verified desktop Discord game IDs automatically at {{ VARIETY_STEP_SECONDS }} seconds per title.
             </p>
           </template>
 
@@ -1274,7 +1294,7 @@ onUnmounted(() => {
                 @focus="previewHypesquadHouse = 'bravery'"
                 @click="handleSelectHypesquadHouse('bravery')"
               >
-                <span class="h-2.5 w-2.5 rounded-full bg-[#9C84EF]" />
+                <img src="/badges/hypesquad/bravery.png" alt="" class="h-5 w-5 shrink-0 object-contain" draggable="false" />
                 <span>{{ isUpdatingHypesquad === 'bravery' ? 'Applying...' : 'Bravery' }}</span>
               </button>
 
@@ -1291,7 +1311,7 @@ onUnmounted(() => {
                 @focus="previewHypesquadHouse = 'brilliance'"
                 @click="handleSelectHypesquadHouse('brilliance')"
               >
-                <span class="h-2.5 w-2.5 rounded-full bg-[#F47B67]" />
+                <img src="/badges/hypesquad/brilliance.png" alt="" class="h-5 w-5 shrink-0 object-contain" draggable="false" />
                 <span>{{ isUpdatingHypesquad === 'brilliance' ? 'Applying...' : 'Brilliance' }}</span>
               </button>
 
@@ -1308,7 +1328,7 @@ onUnmounted(() => {
                 @focus="previewHypesquadHouse = 'balance'"
                 @click="handleSelectHypesquadHouse('balance')"
               >
-                <span class="h-2.5 w-2.5 rounded-full bg-[#45DDC0]" />
+                <img src="/badges/hypesquad/balance.png" alt="" class="h-5 w-5 shrink-0 object-contain" draggable="false" />
                 <span>{{ isUpdatingHypesquad === 'balance' ? 'Applying...' : 'Balance' }}</span>
               </button>
 
@@ -1384,107 +1404,21 @@ onUnmounted(() => {
           />
 
           <div class="relative flex items-center gap-3.5">
-            <!-- Crisp Vector Discord Emblem Frame -->
+            <!-- Authentic full-color official Discord profile badge artwork -->
             <div
-              class="flex h-15 w-15 shrink-0 items-center justify-center rounded-2xl border shadow-md"
+              class="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border shadow-md"
               :class="bannerSurfaceClasses.emblemWrap"
             >
-              <!-- HypeSquad Bravery Official Royal Purple Shield Crest -->
+              <img
+                v-if="badgeImageSrc"
+                :key="badgeImageSrc"
+                :src="badgeImageSrc"
+                :alt="`${badgeBannerPreview.title} badge`"
+                class="h-12 w-12 object-contain drop-shadow-md"
+                draggable="false"
+              />
               <svg
-                v-if="badgeBannerPreview.kind === 'hypesquad_bravery'"
-                class="h-10 w-10 drop-shadow-xs"
-                viewBox="0 0 64 64"
-                fill="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="dc-hs-bravery" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#C4B5FD" />
-                    <stop offset="48%" stop-color="#9C84EF" />
-                    <stop offset="100%" stop-color="#6D4AFF" />
-                  </linearGradient>
-                </defs>
-                <path
-                  d="M32 5L53 14.5V31.5C53 45.4 43.9 55.2 32 59C20.1 55.2 11 45.4 11 31.5V14.5L32 5Z"
-                  fill="url(#dc-hs-bravery)"
-                />
-                <path
-                  d="M32 10.5L47.5 17.6V31.2C47.5 41.8 40.8 49.6 32 53C23.2 49.6 16.5 41.8 16.5 31.2V17.6L32 10.5Z"
-                  stroke="#F5F3FF"
-                  stroke-opacity="0.45"
-                  stroke-width="1.6"
-                />
-                <path
-                  d="M32 17L41.5 28.5L36.5 29.5L39 43L32 37.2L25 43L27.5 29.5L22.5 28.5L32 17Z"
-                  fill="#FFFFFF"
-                />
-              </svg>
-
-              <!-- HypeSquad Brilliance Official Coral-Orange Sunburst Crest -->
-              <svg
-                v-else-if="badgeBannerPreview.kind === 'hypesquad_brilliance'"
-                class="h-10 w-10 drop-shadow-xs"
-                viewBox="0 0 64 64"
-                fill="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="dc-hs-brilliance" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#FDBA74" />
-                    <stop offset="50%" stop-color="#F47B67" />
-                    <stop offset="100%" stop-color="#EA580C" />
-                  </linearGradient>
-                </defs>
-                <path
-                  d="M32 5L51 16V38L32 59L13 38V16L32 5Z"
-                  fill="url(#dc-hs-brilliance)"
-                />
-                <path
-                  d="M32 10.8L46 19.2V36.4L32 52.5L18 36.4V19.2L32 10.8Z"
-                  stroke="#FFF7ED"
-                  stroke-opacity="0.48"
-                  stroke-width="1.6"
-                />
-                <path
-                  d="M32 16L36.4 25.6L46.5 27.2L39.2 34.4L41 44.5L32 39.6L23 44.5L24.8 34.4L17.5 27.2L27.6 25.6L32 16Z"
-                  fill="#FFFFFF"
-                />
-              </svg>
-
-              <!-- HypeSquad Balance Official Teal-Aqua Diamond Equilibrium Crest -->
-              <svg
-                v-else-if="badgeBannerPreview.kind === 'hypesquad_balance'"
-                class="h-10 w-10 drop-shadow-xs"
-                viewBox="0 0 64 64"
-                fill="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="dc-hs-balance" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#99F6E4" />
-                    <stop offset="50%" stop-color="#45DDC0" />
-                    <stop offset="100%" stop-color="#0D9488" />
-                  </linearGradient>
-                </defs>
-                <path
-                  d="M32 5L56 24L47 55H17L8 24L32 5Z"
-                  fill="url(#dc-hs-balance)"
-                />
-                <path
-                  d="M32 11L50.2 25.5L43.4 49.5H20.6L13.8 25.5L32 11Z"
-                  stroke="#F0FDFA"
-                  stroke-opacity="0.5"
-                  stroke-width="1.6"
-                />
-                <path
-                  d="M32 17L43 28L32 39L21 28L32 17ZM23 43H41V46.5H23V43Z"
-                  fill="#FFFFFF"
-                />
-              </svg>
-
-              <!-- HypeSquad Clear / Neutral Outline Crest -->
-              <svg
-                v-else-if="badgeBannerPreview.kind === 'hypesquad_none'"
+                v-else
                 class="h-9 w-9 text-slate-500 dark:text-slate-400"
                 viewBox="0 0 64 64"
                 fill="none"
@@ -1496,175 +1430,7 @@ onUnmounted(() => {
                   stroke-width="3"
                   stroke-dasharray="5 4"
                 />
-                <path
-                  d="M24 24L40 40M40 24L24 40"
-                  stroke="currentColor"
-                  stroke-width="3.2"
-                  stroke-linecap="round"
-                />
-              </svg>
-
-              <!-- Game Time (4x Speed) Hexagonal Chronometer-Controller Tier Emblem -->
-              <svg
-                v-else-if="badgeBannerPreview.kind === 'activity_game_time'"
-                class="h-10 w-10 drop-shadow-xs"
-                viewBox="0 0 64 64"
-                fill="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="dc-act-gametime" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-                    <stop
-                      offset="0%"
-                      :stop-color="
-                        badgeBannerPreview.theme === 'orange'
-                          ? '#FDBA74'
-                          : badgeBannerPreview.theme === 'purple'
-                            ? '#C4B5FD'
-                            : '#7DD3FC'
-                      "
-                    />
-                    <stop
-                      offset="55%"
-                      :stop-color="
-                        badgeBannerPreview.theme === 'orange'
-                          ? '#F47B67'
-                          : badgeBannerPreview.theme === 'purple'
-                            ? '#9C84EF'
-                            : '#38BDF8'
-                      "
-                    />
-                    <stop
-                      offset="100%"
-                      :stop-color="
-                        badgeBannerPreview.theme === 'orange'
-                          ? '#EA580C'
-                          : badgeBannerPreview.theme === 'purple'
-                            ? '#6D4AFF'
-                            : '#2563EB'
-                      "
-                    />
-                  </linearGradient>
-                </defs>
-                <path d="M32 5L55 18.2V45.8L32 59L9 45.8V18.2L32 5Z" fill="url(#dc-act-gametime)" />
-                <path
-                  d="M32 10.5L50 21V43L32 53.5L14 43V21L32 10.5Z"
-                  stroke="#FFFFFF"
-                  stroke-opacity="0.42"
-                  stroke-width="1.6"
-                />
-                <path
-                  d="M23.5 25H40.5C43.8 25 46.2 28 45.6 31.3L44.4 37.8C43.9 40.3 41 41.3 39.2 39.5L36.6 37H27.4L24.8 39.5C23 41.3 20.1 40.3 19.6 37.8L18.4 31.3C17.8 28 20.2 25 23.5 25Z"
-                  fill="#FFFFFF"
-                />
-                <path
-                  d="M25.5 29V33M23.5 31H27.5"
-                  stroke="#1E293B"
-                  stroke-width="2.2"
-                  stroke-linecap="round"
-                />
-                <circle cx="37.5" cy="30" r="1.4" fill="#1E293B" />
-                <circle cx="40.5" cy="32.5" r="1.4" fill="#1E293B" />
-              </svg>
-
-              <!-- Game Variety Prismatic Multi-Game Star Emblem -->
-              <svg
-                v-else-if="badgeBannerPreview.kind === 'activity_variety'"
-                class="h-10 w-10 drop-shadow-xs"
-                viewBox="0 0 64 64"
-                fill="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="dc-act-variety" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-                    <stop
-                      offset="0%"
-                      :stop-color="
-                        badgeBannerPreview.theme === 'orange'
-                          ? '#FDE68A'
-                          : badgeBannerPreview.theme === 'purple'
-                            ? '#DDD6FE'
-                            : '#99F6E4'
-                      "
-                    />
-                    <stop
-                      offset="52%"
-                      :stop-color="
-                        badgeBannerPreview.theme === 'orange'
-                          ? '#F59E0B'
-                          : badgeBannerPreview.theme === 'purple'
-                            ? '#9C84EF'
-                            : '#2DD4BF'
-                      "
-                    />
-                    <stop
-                      offset="100%"
-                      :stop-color="
-                        badgeBannerPreview.theme === 'orange'
-                          ? '#D97706'
-                          : badgeBannerPreview.theme === 'purple'
-                            ? '#6D4AFF'
-                            : '#0284C7'
-                      "
-                    />
-                  </linearGradient>
-                </defs>
-                <path d="M32 5L54 17.5V46.5L32 59L10 46.5V17.5L32 5Z" fill="url(#dc-act-variety)" />
-                <path
-                  d="M32 10.6L49 20.4V43.6L32 53.4L15 43.6V20.4L32 10.6Z"
-                  stroke="#FFFFFF"
-                  stroke-opacity="0.45"
-                  stroke-width="1.6"
-                />
-                <rect x="20" y="20" width="10.5" height="10.5" rx="2.5" fill="#FFFFFF" />
-                <rect x="33.5" y="20" width="10.5" height="10.5" rx="2.5" fill="#FFFFFF" fill-opacity="0.88" />
-                <rect x="20" y="33.5" width="10.5" height="10.5" rx="2.5" fill="#FFFFFF" fill-opacity="0.88" />
-                <path
-                  d="M38.8 32.5L40.5 36.8L44.8 38.5L40.5 40.2L38.8 44.5L37.1 40.2L32.8 38.5L37.1 36.8L38.8 32.5Z"
-                  fill="#FFFFFF"
-                />
-              </svg>
-
-              <!-- Streaming Time Official Discord Go-Live Purple Broadcast Emblem -->
-              <svg
-                v-else
-                class="h-10 w-10 drop-shadow-xs"
-                viewBox="0 0 64 64"
-                fill="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id="dc-act-streaming" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-                    <stop
-                      offset="0%"
-                      :stop-color="badgeBannerPreview.theme === 'orange' ? '#FDBA74' : '#E9D5FF'"
-                    />
-                    <stop
-                      offset="50%"
-                      :stop-color="badgeBannerPreview.theme === 'orange' ? '#F47B67' : '#A855F7'"
-                    />
-                    <stop
-                      offset="100%"
-                      :stop-color="badgeBannerPreview.theme === 'orange' ? '#EA580C' : '#6D28D9'"
-                    />
-                  </linearGradient>
-                </defs>
-                <circle cx="32" cy="32" r="26" fill="url(#dc-act-streaming)" />
-                <circle
-                  cx="32"
-                  cy="32"
-                  r="21.2"
-                  stroke="#FFFFFF"
-                  stroke-opacity="0.42"
-                  stroke-width="1.6"
-                />
-                <path d="M27.5 23.5L41.5 32L27.5 40.5V23.5Z" fill="#FFFFFF" />
-                <path
-                  d="M21 22.5C17.8 25.5 17.8 38.5 21 41.5M43 22.5C46.2 25.5 46.2 38.5 43 41.5"
-                  stroke="#FFFFFF"
-                  stroke-width="2.4"
-                  stroke-linecap="round"
-                />
+                <path d="M24 24L40 40M40 24L24 40" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" />
               </svg>
             </div>
 
