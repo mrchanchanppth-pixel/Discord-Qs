@@ -265,9 +265,9 @@ jobs:
 
             #### 2. Busy Game — 4x Game Time, Game Variety, Streaming & HypeSquad (`Busy Game` Tab)
             - **Game Time (`4x Speed`):** Spoofs 4 verified PC titles simultaneously (`4x` progression speed) across Tiers 1–10 (`Casual` 1h → `Eternal` 5,000h) or custom target hours.
-            - **Game Variety:** Cycles up to 100 unique verified desktop Discord game IDs automatically (`3s` per title) across Tiers 1–10 (`Sampler` → `Universalist`).
+            - **Game Variety:** Cycles up to 130 less-common verified desktop Discord game IDs automatically (`25s` per title for reliable telemetry registration) across Tiers 1–10 (`Sampler` → `Universalist`).
             - **Streaming Time:** Broadcasts Discord Gateway `type: 1` Live Streaming activity across Tiers 1–10 (`Newcomer` → `Phenomenon`) or custom target hours.
-            - **HypeSquad House Switcher:** Switch between **Bravery**, **Brilliance**, **Balance**, or **Remove Badge** in one click, paired with live Discord SVG badge & tier banner previews.
+            - **HypeSquad House Switcher:** Switch between **Bravery**, **Brilliance**, **Balance**, or **Remove Badge** in one click, paired with authentic full-color Discord badge & tier banner previews.
 
             ![Busy Game Tab Preview](https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.release_meta.outputs.tag }}/docs/screenshots/busy-game-tab.png)
 

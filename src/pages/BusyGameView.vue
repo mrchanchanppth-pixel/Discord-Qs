@@ -17,7 +17,7 @@ import type {
 type BusyUiMode = 'game_time' | 'game_variety' | 'streaming_time' | 'hypesquad';
 type BadgePaletteTheme = 'purple' | 'orange' | 'teal' | 'blue' | 'neutral';
 
-const VARIETY_STEP_SECONDS = 3;
+const VARIETY_STEP_SECONDS = 25;
 const GAME_TIME_SPEED_MULTIPLIER = 4;
 
 const DEFAULT_GAME_TIME_TIERS: readonly HoursTierPreset[] = [
@@ -145,8 +145,8 @@ const modeCards = computed(() => [
   {
     id: 'game_variety' as const,
     title: 'Game Variety',
-    subtitle: 'Cycles unique verified PC game IDs (3s / game)',
-    badge: '3s Cycle',
+    subtitle: 'Cycles 130 verified PC game IDs (25s / game)',
+    badge: '25s Cycle',
     isRunning: levelingProgress.value.is_active && levelingProgress.value.mode === 'game_variety',
   },
   {
@@ -235,6 +235,17 @@ const varietyOptions = computed<VarietyOption[]>(() => {
       gamesCount: 25,
       tier: 5,
       tierName: 'Explorer+',
+    });
+  }
+
+  if (!opts.some((o) => o.gamesCount === 130)) {
+    opts.push({
+      key: 'pool:130',
+      label: 'Full Verified Pool — 130 Games (Extra Coverage)',
+      summaryTarget: '130 Verified Games (Full Pool)',
+      gamesCount: 130,
+      tier: 10,
+      tierName: 'Universalist+',
     });
   }
 
@@ -578,7 +589,7 @@ const preStartSummary = computed(() => {
       const t = resolvedVarietyTarget.value;
       return {
         modeName: 'Game Variety',
-        protocolPill: '3s Cycle · Gateway v10',
+        protocolPill: '25s Cycle · Gateway v10',
         targetText: t.targetLabel,
         estimatedTime: `${formatDurationHuman(t.realSeconds)} (${VARIETY_STEP_SECONDS}s / game)`,
         canStart: true,
@@ -913,8 +924,8 @@ async function handlePrimaryAction() {
           is_active: true,
           current_step: 1,
           total_steps: t.gamesCount,
-          current_label: `Overwatch (1/${t.gamesCount})`,
-          active_app_ids: ['356875221078245376'],
+          current_label: `Hob (1/${t.gamesCount})`,
+          active_app_ids: ['372440317493903380'],
           elapsed_seconds: 0,
           target_seconds: t.realSeconds,
           effective_elapsed_seconds: 0,
@@ -1222,7 +1233,7 @@ onUnmounted(() => {
             </div>
 
             <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Cycles verified desktop Discord game IDs automatically at {{ VARIETY_STEP_SECONDS }} seconds per title.
+              Cycles 130 less-common verified desktop Discord game IDs automatically at {{ VARIETY_STEP_SECONDS }} seconds per title so already-played hits don't waste slots.
             </p>
           </template>
 

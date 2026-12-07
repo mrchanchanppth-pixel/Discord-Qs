@@ -22,8 +22,8 @@ const FLAG_HYPESQUAD_BALANCE: u64 = 1 << 8;
 
 pub const VARIETY_MIN_GAMES: usize = 1;
 pub const VARIETY_DEFAULT_GAMES: usize = 25;
-pub const VARIETY_MAX_GAMES: usize = 100;
-pub const VARIETY_DEFAULT_INTERVAL_SECONDS: u64 = 3;
+pub const VARIETY_MAX_GAMES: usize = 130;
+pub const VARIETY_DEFAULT_INTERVAL_SECONDS: u64 = 25;
 
 pub const GAME_TIME_SIMULTANEOUS_GAMES: usize = 4;
 pub const GAME_TIME_MULTIPLIER: u8 = 4;
@@ -35,109 +35,140 @@ pub const DEFAULT_STREAM_APP_ID: &str = "356875221078245376";
 const PRESENCE_REFRESH_INTERVAL_SECONDS: u64 = 900;
 const MAX_TARGET_HOURS: f64 = 10_000.0;
 
-/// 100 official Discord-verified Windows (`win32`) game Application IDs and names
-/// extracted from Discord's detectable applications catalog (covering Tiers 1–10).
-pub const VERIFIED_VARIETY_GAMES: [(&str, &str); 100] = [
-    ("356875221078245376", "Overwatch"),
-    ("356875762940379136", "World of Warcraft"),
-    ("356875890958925834", "Hearthstone"),
-    ("356875988589740042", "Dota 2"),
-    ("356876590342340608", "Rainbow Six Siege"),
-    ("356877880938070016", "Rocket League"),
-    ("356878860190613504", "Heroes of the Storm"),
-    ("356879032584896512", "Garry's Mod"),
-    ("356881342321000448", "Z1: Battle Royale"),
-    ("356887282982191114", "ARK: Survival Evolved"),
-    ("356888453796986880", "Path of Exile"),
-    ("356888577310851072", "Team Fortress 2"),
-    ("356889262362329098", "FINAL FANTASY XIV ONLINE"),
-    ("356942674672091136", "Geometry Dash"),
-    ("356943187589201930", "Dolphin"),
-    ("356944273133928458", "Brawlhalla"),
-    ("356953358952562688", "The Walking Dead"),
-    ("356953520278339584", "Sonic Mania"),
-    ("356954034701205504", "Golf With Your Friends"),
-    ("356954111901433856", "Cities: Skylines"),
-    ("356954176338788352", "Arma 3"),
-    ("356954277803065354", "Left 4 Dead 2"),
-    ("357606193918771210", "Project 64"),
-    ("357606832899883008", "RuneScape"),
-    ("357607133254254632", "Dead by Daylight"),
-    ("357607478105604096", "War Thunder"),
-    ("358417041981571082", "Battlefield 1"),
-    ("358420454764969994", "The Binding of Isaac: Rebirth"),
-    ("358421399670358026", "Black Squad"),
-    ("358421573071536128", "HIVESWAP: Act 1"),
-    ("358421669603311616", "Hearts of Iron IV"),
-    ("358421781398421514", "Blade & Soul"),
-    ("358421904601776138", "Sid Meier's Civilization V"),
-    ("358422012990849024", "SMITE"),
-    ("358422126602223616", "Factorio"),
-    ("358425751197974528", "Diablo III"),
-    ("358425800766128128", "StarCraft II: Battle Chest"),
-    ("359507724196773888", "The Elder Scrolls V: Skyrim"),
-    ("359507798930751488", "Tom Clancy's The Division"),
-    ("359508004078616586", "Don't Starve Together"),
-    ("359508342571401216", "ShellShock Live"),
-    ("359508404034600990", "Space Engineers"),
-    ("359508941782122496", "Portal 2"),
-    ("359509007423242240", "The Sims 4"),
-    ("359509332490059776", "Call of Duty: Black Ops III"),
-    ("359509387670192128", "Stardew Valley"),
-    ("359509500199436288", "DARK SOULS III"),
-    ("359509666876751872", "Counter-Strike: Source"),
-    ("359509759642042378", "Fallout 4"),
-    ("359509858728542208", "Fallout: New Vegas"),
-    ("359510095811444736", "MapleStory"),
-    ("359510249486417920", "The Witcher 3: Wild Hunt"),
-    ("359510373361254400", "Half-Life 2"),
-    ("359510680459673610", "Battlefield 4"),
-    ("359510740878491658", "XCOM 2"),
-    ("359511228445491200", "Guild Wars 2"),
-    ("359801269008859136", "The Elder Scrolls V: Skyrim - Special Edition"),
-    ("363408634568376320", "Outlast"),
-    ("363408709495291934", "Depth"),
-    ("363408834095742976", "Tabletop Simulator"),
-    ("363408909962182683", "Stellaris"),
-    ("363409000399634432", "Trove"),
-    ("363409129643180032", "Gang Beasts"),
-    ("363409179668512788", "The Forest"),
-    ("363409417632481280", "Europa Universalis IV"),
-    ("363409453699170304", "Town of Salem"),
-    ("363409532480913408", "Robocraft"),
-    ("363409575321403402", "Golf It!"),
-    ("363409615620407316", "Shadowverse"),
-    ("363409643973771264", "7 Days to Die"),
-    ("363409749175173120", "Killing Floor 2"),
-    ("363409793119158272", "StarCraft"),
-    ("363409849859571722", "UNDERTALE"),
-    ("363411278527594516", "Business Tour - Online Multiplayer Board Game"),
-    ("363411364552638464", "Fallout Shelter"),
-    ("363411395854991400", "Slime Rancher"),
-    ("363411421553360896", "Last Man Standing"),
-    ("363411468441354240", "Titanfall 2"),
-    ("363412167934083072", "Star Wars Battlefront"),
-    ("363412302998929418", "Mount & Blade: Warband"),
-    ("363412489599188992", "Star Wars: The Old Republic"),
-    ("363412528308682752", "PlanetSide 2"),
-    ("363412675650125825", "Psychonauts"),
-    ("363412728888557568", "Call of Duty: World at War"),
-    ("363412799117852672", "Crossout Remastered"),
-    ("363412841862266880", "Dofus"),
-    ("363413176605212682", "Comedy Night"),
-    ("363413202090065920", "Enter the Gungeon"),
-    ("363413225578037248", "Elite: Dangerous"),
-    ("363413310474813450", "Wizard101"),
-    ("363413365667921930", "AdVenture Capitalist"),
-    ("363413389021675530", "Age of Empires II: HD Edition"),
-    ("363413402300710912", "EVE Online"),
-    ("363413452976553984", "Heat Signature"),
-    ("363413465584500737", "RimWorld"),
-    ("363413743335374859", "BeamNG.drive"),
-    ("363413834301571072", "Sid Meier's Civilization VI"),
-    ("363413894602948608", "The Elder Scrolls Online"),
-    ("363413961967927306", "DOOM"),
-    ("363414030188150801", "FTL: Faster Than Light"),
+/// 130 official Discord-verified Windows (`win32`) game Application IDs and names
+/// extracted from Discord's detectable applications catalog (ordered with less-common
+/// verified titles first so players who already played 40–50 popular games earn new counts).
+pub const VERIFIED_VARIETY_GAMES: [(&str, &str); 130] = [
+    ("372440317493903380", "Hob"),
+    ("372826898465685519", "Middle-earth: Shadow of War"),
+    ("376171871873400832", "Wolfenstein: The New Order"),
+    ("376180187806695462", "Day of Infamy"),
+    ("376180386801123358", "Deceit"),
+    ("376180518749995028", "Darkest Dungeon"),
+    ("376180724291731472", "Bendy and the Ink Machine"),
+    ("376181155868966912", "Besiege"),
+    ("376181248596508672", "Life Is Strange: Before the Storm"),
+    ("376181312890863616", "Guns Up!"),
+    ("385537545276096522", "H1Z1"),
+    ("385537699366305792", "Yu-Gi-Oh! Duel Links"),
+    ("385537957806866432", "Sanctum 2"),
+    ("385538103831429120", "Human: Fall Flat"),
+    ("385538388419280896", "Assassin's Creed Origins"),
+    ("385538625221165056", "CS2D"),
+    ("385538682184269834", "Wolfenstein II: The New Colossus"),
+    ("385538724592746496", "DayZ"),
+    ("387375748262002710", "Zombidle: Remonstered"),
+    ("387376045269057564", "Shadowrun: Hong Kong - Extended Edition"),
+    ("387402304158040074", "Rising Storm 2: Vietnam"),
+    ("387402716965634066", "The Bureau: XCOM Declassified"),
+    ("387402920238383122", "Elsword"),
+    ("387403734080159763", "Total War: Rome II"),
+    ("389964632527339534", "Freddy Fazbear's Pizzeria Simulator"),
+    ("389968138688659466", "Getting Over It with Bennett Foddy"),
+    ("390293569832878098", "Guns of Icarus Online"),
+    ("390293932199772160", "Guns of Icarus Alliance"),
+    ("393511930838515742", "Guns N' Boxes"),
+    ("403373728290963478", "War Trigger 3"),
+    ("406637677199360030", "Assassin's Creed IV Black Flag"),
+    ("406637848297472017", "Escape from Tarkov"),
+    ("406637935417622558", "SCP: Secret Laboratory"),
+    ("406638043894775819", "They Are Billions"),
+    ("406638150857785344", "The Long Dark"),
+    ("406638362196312074", "Kingdom: Classic"),
+    ("406643893007024149", "Don't Starve"),
+    ("406644036963663890", "Long Live Santa!"),
+    ("406645058599780368", "Kingdoms and Castles"),
+    ("406645260987662366", "Broforce"),
+    ("406645350506561547", "CrossFire BR"),
+    ("406645401437863936", "Neverwinter"),
+    ("406645450863804416", "Tibia"),
+    ("406645580375392256", "Papers, Please"),
+    ("406645631864537088", "Closers"),
+    ("406645798680657920", "Spore"),
+    ("406645878980476928", "Plague Inc: Evolved"),
+    ("406645950782636041", "Borderlands: The Pre-Sequel"),
+    ("406646037571436544", "Hotline Miami"),
+    ("406646102297804826", "Homefront"),
+    ("406646161563189258", "theHunter: Call of the Wild"),
+    ("406646264093212682", "Tomb Raider"),
+    ("406646308309434378", "The Binding of Isaac"),
+    ("406646387875250186", "We Were Here"),
+    ("406646471098892298", "This War of Mine"),
+    ("406646550731816960", "Hotline Miami 2: Wrong Number"),
+    ("410909667334684672", "Wulverblade"),
+    ("418232964783144980", "Hand Simulator"),
+    ("419267878014025728", "Kingdom Come: Deliverance"),
+    ("419268865667629056", "Dragon Ball FighterZ"),
+    ("419271532087607296", "Battalion Legacy"),
+    ("419272031960432651", "World of Tanks: Blitz"),
+    ("421150676710588416", "Dark Souls: Prepare to Die Edition"),
+    ("421150683329462272", "Total War: Arena"),
+    ("421150694683312138", "Doki Doki Literature Club!"),
+    ("421150698168909834", "Borderlands 2"),
+    ("421858437039783936", "SoulWorker"),
+    ("425433703041335346", "Assassin's Creed Chronicles: China"),
+    ("425434983080001556", "Assassin's Creed Rogue"),
+    ("425435152634609664", "Assassin's Creed Unity"),
+    ("425435232788021258", "Assassin's Creed Brotherhood"),
+    ("425436928041680931", "Assassin's Creed Revelations"),
+    ("425437076188561408", "Batman: Arkham Knight"),
+    ("425437243822571550", "Batman: Arkham Origins"),
+    ("425437344758366216", "Batman: Arkham VR"),
+    ("425437404854222858", "Beyond Good & Evil"),
+    ("425437484735004682", "F.E.A.R."),
+    ("425437598836719616", "F.E.A.R. 2: Project Origin"),
+    ("425437856169721856", "F.E.A.R. 3"),
+    ("425437906363219968", "Far Cry"),
+    ("425437961669181477", "Far Cry 2"),
+    ("425438134709518336", "Far Cry 4"),
+    ("425438207631556608", "Far Cry: Primal"),
+    ("425438403819995145", "For Honor"),
+    ("425438596883939328", "Just Dance 2017"),
+    ("425439134551900190", "LEGO The Hobbit"),
+    ("425439198733008896", "LEGO Worlds"),
+    ("425439256001904650", "Mad Max"),
+    ("425439413972238366", "Mortal Kombat: Komplete Edition"),
+    ("425439470075117573", "Mortal Kombat X"),
+    ("425439545983500288", "Rayman Legends"),
+    ("425439593882714133", "Rayman Origins"),
+    ("425439633917214720", "Rocksmith 2014 Edition: Remastered"),
+    ("425439683938353162", "Scribblenauts Unlimited"),
+    ("425439790746566666", "Steep"),
+    ("425439876939382804", "The Crew"),
+    ("425439950553481216", "The LEGO Movie Videogame"),
+    ("425440004983226378", "Tom Clancy's Ghost Recon: Future Soldier"),
+    ("425440094263050250", "Tom Clancy's Splinter Cell"),
+    ("425440144829448192", "Tom Clancy's Splinter Cell: Blacklist"),
+    ("425440195966664704", "TrackMania Turbo"),
+    ("425440259539599390", "Trials Fusion"),
+    ("425440319509626881", "Watch_Dogs"),
+    ("425440363688493066", "Watch Dogs 2"),
+    ("425440525286637577", "Fade to Silence"),
+    ("425440563337232394", "Impossible Creatures"),
+    ("425440642173239296", "Ori and the Blind Forest: Definitive Edition"),
+    ("425440700335915028", "Red Faction"),
+    ("425440832238387200", "The Guild 3"),
+    ("425440941793345536", "Firewatch"),
+    ("425441014292152320", "The Witness"),
+    ("425441094482919464", "The Talos Principle"),
+    ("425441321512075264", "The Surge"),
+    ("425441408242155530", "Rebel Galaxy"),
+    ("425441448410873866", "Fractured Space"),
+    ("425441571656433664", "Hyper Light Drifter"),
+    ("425441650878316564", "Stonehearth"),
+    ("425441688152965142", "Obduction"),
+    ("425441726736629760", "Shovel Knight"),
+    ("425441823754813455", "Wolcen: Lords of Mayhem"),
+    ("425441961877700618", "Planet Nomads"),
+    ("425442005766766592", "Agents of Mayhem"),
+    ("425442043616034816", "Dead Island: Definitive Edition"),
+    ("425442091666243594", "Dead Island: Riptide - Definitive Edition"),
+    ("425442140731080704", "DiRT 4"),
+    ("425442173559767040", "F1 2016"),
+    ("425442216639725578", "F1 2017"),
+    ("425442258020597760", "Homefront: The Revolution"),
+    ("425442324495990784", "Metro 2033 Redux"),
+    ("425442388270645248", "Metro: Last Light Redux"),
 ];
 
 /// Default 4 distinct verified PC titles used for 4x simultaneous Game Time leveling.
@@ -1470,28 +1501,31 @@ mod tests {
 
     #[test]
     fn test_game_variety_pool_and_payload_structure() {
-        // Default when omitted is 25 verified games; full pool supports up to Tier 10 (100 games)
+        assert_eq!(VARIETY_DEFAULT_INTERVAL_SECONDS, 25);
+        assert!(VERIFIED_VARIETY_GAMES.len() >= 120);
+
+        // Default when omitted is 25 verified games; full pool supports 130 games (covers Tier 10 + buffer)
         let default_25 = resolve_variety_games(None, None).unwrap();
         assert_eq!(default_25.len(), 25);
 
-        let all_100 = resolve_variety_games(Some(100), None).unwrap();
-        assert_eq!(all_100.len(), 100);
-        let unique_ids: HashSet<&str> = all_100.iter().map(|g| g.app_id.as_str()).collect();
-        assert_eq!(unique_ids.len(), 100);
-        assert!(all_100
+        let all_130 = resolve_variety_games(Some(130), None).unwrap();
+        assert_eq!(all_130.len(), 130);
+        let unique_ids: HashSet<&str> = all_130.iter().map(|g| g.app_id.as_str()).collect();
+        assert_eq!(unique_ids.len(), 130);
+        assert!(all_130
             .iter()
             .all(|g| g.app_id.chars().all(|c| c.is_ascii_digit()) && !g.name.is_empty()));
 
-        // Bounds checks: 1..=100 allowed, 0 and 101 rejected
+        // Bounds checks: 1..=130 allowed, 0 and 131 rejected
         assert_eq!(resolve_variety_games(Some(1), None).unwrap().len(), 1);
         assert!(resolve_variety_games(Some(0), None).is_err());
-        assert!(resolve_variety_games(Some(101), None).is_err());
+        assert!(resolve_variety_games(Some(131), None).is_err());
 
         // PC Game presence payload must use type: 0 without console platform override
         let activity =
             build_pc_game_activity(&default_25[0].app_id, &default_25[0].name, 1_765_006_800_000);
-        assert_eq!(activity["application_id"], "356875221078245376");
-        assert_eq!(activity["name"], "Overwatch");
+        assert_eq!(activity["application_id"], "372440317493903380");
+        assert_eq!(activity["name"], "Hob");
         assert_eq!(activity["type"], 0);
         assert_eq!(activity["timestamps"]["start"], 1_765_006_800_000u64);
         assert!(activity.get("platform").is_none());

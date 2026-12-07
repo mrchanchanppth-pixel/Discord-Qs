@@ -116,7 +116,7 @@ function createUpdateChecker() {
       const params = new URLSearchParams(window.location.search);
       if (params.get('previewUpdate') === '1') {
         isUpdateAvailable.value = true;
-        availableVersion.value = '2.0.2';
+        availableVersion.value = '2.0.3';
         updatePhase.value = 'ready';
         downloadProgress.value = 100;
         hasCheckedOnce.value = true;

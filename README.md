@@ -21,12 +21,12 @@
 
 ## What DC Quest Does
 
-**DC Quest** (`v2.0.1`) is a lightweight Windows desktop app built with **Tauri v2 (Rust + Vue 3 + TypeScript)** that gives you four Discord tools inside one clean dark interface—with zero heavy downloads and zero GPU load:
+**DC Quest** (`v2.0.2`) is a lightweight Windows desktop app built with **Tauri v2 (Rust + Vue 3 + TypeScript)** that gives you four Discord tools inside one clean dark interface—with zero heavy downloads and zero GPU load:
 
 1. **PlayStation Console Presence (`PlayStation` Tab):** Displays native **"Playing on PlayStation"** (`PS5`) status and official game cover art on your Discord profile—no PlayStation 5 console and no local Discord desktop app required.
 2. **Busy Game & Activity Badges (`Busy Game` Tab):**
    - **Game Time (`4x Speed`):** Runs 4 verified PC games simultaneously so your playtime hours progress **4x faster** across Tiers 1–10 (`Casual` 1h → `Eternal` 5,000h) or any custom target hours.
-   - **Game Variety:** Cycles automatically through up to 100 verified Discord PC game IDs (`3 seconds` per game) across Tiers 1–10 (`Sampler` → `Universalist`).
+   - **Game Variety:** Cycles automatically through up to 130 less-common verified Discord PC game IDs (`25 seconds` per game for reliable telemetry registration) across Tiers 1–10 (`Sampler` → `Universalist`).
    - **Streaming Time:** Broadcasts Discord Gateway `type: 1` Live Streaming presence across Tiers 1–10 (`Newcomer` → `Phenomenon`) or custom hours.
    - **HypeSquad House Switcher:** Switch between **Bravery**, **Brilliance**, **Balance**, or **Remove Badge** in a single click, with a live Discord SVG badge & tier banner preview.
 3. **PC Discord Quest Runner (`Home` Tab):** Completes 15-minute PC Discord Quests using a tiny (~130 KB) dummy process so you never have to install 80+ GB games.
@@ -105,7 +105,7 @@ To use the **`PlayStation`** and **`Busy Game`** tabs, DC Quest needs your Disco
 1. Click **`Busy Game`** in the top bar.
 2. Choose one of the 4 modes on the left:
    - **`Game Time (4x Speed)`:** Pick a target tier (`Tier 1` through `Tier 10`) or type any number into **Custom Target Hours**, check the badge preview and real-time estimate on the right, and click **`Start Busy Game`**.
-   - **`Game Variety`:** Pick your target tier (`2` up to `100` verified games) and click **`Start Busy Game`**—it cycles through every game automatically at 3 seconds per game and stops cleanly at `100%`.
+   - **`Game Variety`:** Pick your target tier (`2` up to `130` verified games) and click **`Start Busy Game`**—it cycles through less-common verified games automatically at 25 seconds per game and stops cleanly at `100%`.
    - **`Streaming Time`:** Pick your target streaming tier or enter **Custom Target Hours**, then click **`Start Busy Game`**.
    - **`HypeSquad House`:** Click **`Bravery`**, **`Brilliance`**, **`Balance`**, or **`Remove Badge`** on the left to update your Discord profile badge immediately.
 3. While a session is running, watch the live **`%` progress bar** and **`Elapsed Time`** counter on the right, or click the red **`Stop`** button anytime.
