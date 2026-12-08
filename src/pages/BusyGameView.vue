@@ -18,7 +18,7 @@ type BusyUiMode = 'game_time' | 'game_variety' | 'streaming_time' | 'hypesquad';
 type BadgePaletteTheme = 'purple' | 'orange' | 'teal' | 'blue' | 'neutral';
 
 const VARIETY_STEP_SECONDS = 25;
-const GAME_TIME_SPEED_MULTIPLIER = 4;
+const GAME_TIME_SPEED_MULTIPLIER = 1;
 
 const DEFAULT_GAME_TIME_TIERS: readonly HoursTierPreset[] = [
   { tier: 1, name: 'Casual', hours: 1 },
@@ -137,9 +137,9 @@ const isSubmittingAction = ref(false);
 const modeCards = computed(() => [
   {
     id: 'game_time' as const,
-    title: 'Game Time (4x Speed)',
-    subtitle: 'Spoofs 4 simultaneous verified PC titles',
-    badge: '4x Speed',
+    title: 'Game Time (Multi-Game)',
+    subtitle: '4 simultaneous PC games · Tracked in real time (1x)',
+    badge: 'Multi-Game',
     isRunning: levelingProgress.value.is_active && levelingProgress.value.mode === 'game_time',
   },
   {
@@ -465,12 +465,12 @@ const badgeBannerPreview = computed(() => {
     return {
       kind: 'activity_game_time' as const,
       theme,
-      eyebrow: isRunningThis ? 'Unlocking Live · 4x Speed' : 'Game Time Activity Badge',
+      eyebrow: isRunningThis ? 'Unlocking Live · Multi-Game (1x)' : 'Game Time Activity Badge',
       title: t.tier ? `Tier ${t.tier} — ${t.tierName}` : `${t.tierName} (${formatHoursLabel(t.hours)})`,
       subtitle: t.valid
-        ? `${formatHoursLabel(t.hours)} cumulative playtime · ${formatDurationHuman(t.realSeconds)} real time at 4x speed`
+        ? `${formatHoursLabel(t.hours)} cumulative playtime · Tracked in real time (1x)`
         : 'Enter custom target hours to preview badge milestone',
-      ribbon: t.tier ? `TIER ${t.tier}` : '4X CUSTOM',
+      ribbon: t.tier ? `TIER ${t.tier}` : 'CUSTOM',
     };
   }
 
@@ -578,10 +578,10 @@ const preStartSummary = computed(() => {
     case 'game_time': {
       const t = resolvedGameTimeTarget.value;
       return {
-        modeName: 'Game Time (4x Speed)',
-        protocolPill: '4x Speed · Gateway v10',
+        modeName: 'Game Time (Multi-Game)',
+        protocolPill: 'Multi-Game · 1x Real-Time',
         targetText: t.targetLabel,
-        estimatedTime: t.valid ? `${formatDurationHuman(t.realSeconds)} (at 4x speed)` : '—',
+        estimatedTime: t.valid ? `${formatDurationHuman(t.realSeconds)} (1x real time)` : '—',
         canStart: t.valid,
       };
     }
@@ -894,14 +894,14 @@ async function handlePrimaryAction() {
     } else {
       if (selectedMode.value === 'game_time') {
         const t = resolvedGameTimeTarget.value;
-        const effSecs = Math.max(4, Math.round(t.hours * 3600));
+        const effSecs = Math.max(1, Math.round(t.hours * 3600));
         startPreviewSimulation({
           mode: 'game_time',
           state: 'running',
           is_active: true,
           current_step: 1,
           total_steps: 1,
-          current_label: `4x Simultaneous PC Presence (${default4xGames.value.map((g) => g.name).join(', ')})`,
+          current_label: `Multi-Game PC Presence (${default4xGames.value.map((g) => g.name).join(', ')})`,
           active_app_ids: default4xGames.value.map((g) => g.app_id),
           elapsed_seconds: 0,
           target_seconds: t.realSeconds,
@@ -1160,7 +1160,7 @@ onUnmounted(() => {
 
         <!-- Mode-Specific Configuration Controls (same unified card, divided by a subtle rule) -->
         <div class="mt-3.5 min-h-[196px] space-y-3 border-t border-slate-200/80 pt-3.5 dark:border-dc-border">
-          <!-- Mode 1: Game Time (4x Speed) Tier & Aligned Custom Hours Input -->
+          <!-- Mode 1: Game Time (Multi-Game) Tier & Aligned Custom Hours Input -->
           <template v-if="selectedMode === 'game_time'">
             <div class="space-y-1.5">
               <label for="busy-game-time-tier" :class="UNIFIED_LABEL_CLASSES">
@@ -1481,7 +1481,7 @@ onUnmounted(() => {
                   v-if="selectedMode === 'game_time'"
                   class="inline-flex items-center rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/30 px-1.5 py-0.5 text-[10px] font-semibold"
                 >
-                  4x Faster
+                  1x Real-Time
                 </span>
               </span>
             </div>

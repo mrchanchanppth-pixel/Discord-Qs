@@ -26,7 +26,7 @@ pub const VARIETY_MAX_GAMES: usize = 130;
 pub const VARIETY_DEFAULT_INTERVAL_SECONDS: u64 = 25;
 
 pub const GAME_TIME_SIMULTANEOUS_GAMES: usize = 4;
-pub const GAME_TIME_MULTIPLIER: u8 = 4;
+pub const GAME_TIME_MULTIPLIER: u8 = 1;
 
 pub const DEFAULT_STREAM_URL: &str = "https://www.twitch.tv/discord";
 pub const DEFAULT_STREAM_NAME: &str = "Discord Stream";
@@ -583,19 +583,51 @@ impl Default for BadgeLevelingProgress {
     }
 }
 
-/// Builds a desktop PC Discord game presence activity (`type: 0`, no console `platform` override).
+#[derive(Debug, Clone, Serialize)]
+struct PcGameTimestamps {
+    start: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PcGameActivityPayload {
+    application_id: String,
+    name: String,
+    #[serde(rename = "type")]
+    kind: u8,
+    timestamps: PcGameTimestamps,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<String>,
+}
+
+/// Builds an authentic desktop PC Discord game presence activity (`type: 0`, no console `platform` override,
+/// and `details: None` / `state: None` so Discord displays only the clean official game name and elapsed timer).
 pub fn build_pc_game_activity(app_id: &str, game_name: &str, started_at_ms: u64) -> Value {
-    json!({
-        "application_id": app_id.trim(),
-        "name": game_name.trim(),
-        "type": 0,
-        "timestamps": {
-            "start": started_at_ms
-        }
+    let payload = PcGameActivityPayload {
+        application_id: app_id.trim().to_string(),
+        name: game_name.trim().to_string(),
+        kind: 0,
+        timestamps: PcGameTimestamps {
+            start: started_at_ms,
+        },
+        details: None,
+        state: None,
+    };
+
+    serde_json::to_value(payload).unwrap_or_else(|_| {
+        json!({
+            "application_id": app_id.trim(),
+            "name": game_name.trim(),
+            "type": 0,
+            "timestamps": {
+                "start": started_at_ms
+            }
+        })
     })
 }
 
-/// Builds 4 simultaneous desktop PC game presence activities for 4x Game Time leveling.
+/// Builds 4 simultaneous desktop PC game presence activities for Multi-Game Time leveling.
 pub fn build_4x_pc_game_activities(
     games: &[VerifiedGameEntry; GAME_TIME_SIMULTANEOUS_GAMES],
     started_at_ms: u64,
@@ -1245,7 +1277,7 @@ pub async fn start_game_time_leveling(
     let started_at_ms = current_unix_ms();
     let initial_activities = build_4x_pc_game_activities(&games, started_at_ms);
 
-    let target_effective_seconds = ((hours * 3600.0).round() as u64).max(4);
+    let target_effective_seconds = ((hours * 3600.0).round() as u64).max(1);
     let target_wall_seconds =
         target_effective_seconds.div_ceil(GAME_TIME_MULTIPLIER as u64).max(1);
 
@@ -1259,7 +1291,7 @@ pub async fn start_game_time_leveling(
         current_step: 1,
         total_steps: 1,
         current_label: Some(format!(
-            "4x Simultaneous PC Presence ({})",
+            "Multi-Game PC Presence ({})",
             game_names.join(", ")
         )),
         active_app_ids,
@@ -1521,14 +1553,17 @@ mod tests {
         assert!(resolve_variety_games(Some(0), None).is_err());
         assert!(resolve_variety_games(Some(131), None).is_err());
 
-        // PC Game presence payload must use type: 0 without console platform override
+        // PC Game presence payload must use type: 0 without console platform override or custom details/state
         let activity =
             build_pc_game_activity(&default_25[0].app_id, &default_25[0].name, 1_765_006_800_000);
+        assert_eq!(activity.as_object().unwrap().len(), 4);
         assert_eq!(activity["application_id"], "372440317493903380");
         assert_eq!(activity["name"], "Hob");
         assert_eq!(activity["type"], 0);
         assert_eq!(activity["timestamps"]["start"], 1_765_006_800_000u64);
         assert!(activity.get("platform").is_none());
+        assert!(activity.get("details").is_none());
+        assert!(activity.get("state").is_none());
 
         let (tier, tier_name) = match_variety_tier(25);
         assert_eq!(tier, Some(5));
@@ -1552,11 +1587,14 @@ mod tests {
         let arr = presence["d"]["activities"].as_array().unwrap();
         assert_eq!(arr.len(), 4);
         for item in arr {
+            assert_eq!(item.as_object().unwrap().len(), 4);
             assert_eq!(item["type"], 0);
             assert!(item.get("platform").is_none());
+            assert!(item.get("details").is_none());
+            assert!(item.get("state").is_none());
         }
 
-        // Tier 3 Game Time = Dedicated (20 hours -> 72,000 effective seconds -> 18,000 wall seconds @ 4x)
+        // Tier 3 Game Time = Dedicated (20 hours -> 72,000 real-time seconds @ 1x)
         let (tier, name, hours) = resolve_tier_or_hours(Some(3), None, &GAME_TIME_TIERS).unwrap();
         assert_eq!(tier, Some(3));
         assert_eq!(name.as_deref(), Some("Dedicated"));
@@ -1564,8 +1602,9 @@ mod tests {
 
         let effective_secs = (hours * 3600.0).round() as u64;
         let wall_secs = effective_secs.div_ceil(GAME_TIME_MULTIPLIER as u64);
+        assert_eq!(GAME_TIME_MULTIPLIER, 1);
         assert_eq!(effective_secs, 72_000);
-        assert_eq!(wall_secs, 18_000);
+        assert_eq!(wall_secs, 72_000);
         assert_eq!(compute_percentage(36_000, effective_secs), 50.0);
     }
 
