@@ -112,18 +112,6 @@ function createUpdateChecker() {
       return;
     }
 
-    if (import.meta.env.DEV && typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('previewUpdate') === '1') {
-        isUpdateAvailable.value = true;
-        availableVersion.value = '2.0.3';
-        updatePhase.value = 'ready';
-        downloadProgress.value = 100;
-        hasCheckedOnce.value = true;
-        return;
-      }
-    }
-
     if (!isTauriEnvironment()) {
       hasCheckedOnce.value = true;
       return;
@@ -160,12 +148,6 @@ function createUpdateChecker() {
 
   async function installUpdateAndRestart(): Promise<void> {
     if (updatePhase.value === 'installing') return;
-
-    if (import.meta.env.DEV && !pendingUpdate.value && isUpdateAvailable.value) {
-      updatePhase.value = 'installing';
-      downloadProgress.value = 100;
-      return;
-    }
 
     const update = pendingUpdate.value;
     if (!update) return;

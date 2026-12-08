@@ -36,9 +36,17 @@ src-tauri/resources/src-win.exe
 src-tauri/resources/src-linux
 src-tauri/resources/src-macos
 
-# Local packaged release outputs & runtime data
+# Local packaged release outputs, runtime data & credentials
 release/
 release-stage/
 release-dist/
 games/
 ps5_auth.json
+**/ps5_auth.json
+**/*token*.json
+src-tauri/tauri.ci-unsigned.json
+.env
+.env.*
+*.pem
+*.key
+*.sig

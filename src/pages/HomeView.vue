@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, useTemplateRef, shallowRef, provide, watch, onMounted } from 'vue';
+import { ref, computed, useTemplateRef, shallowRef, provide, watch, onMounted, onUnmounted } from 'vue';
 import { onClickOutside, onKeyStroke, refDebounced } from '@vueuse/core';
 import { useFuse } from '@vueuse/integrations/useFuse';
 import type { UseFuseOptions } from '@vueuse/integrations';
 import { invoke } from '@tauri-apps/api/core';
-import { emit } from '@tauri-apps/api/event';
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import Fuse from 'fuse.js';
 import { isEmpty } from 'lodash-es';
 import { randomString } from '@/utils/random-string';
@@ -65,6 +65,9 @@ const isOnSearchResults = ref(false);
 
 // Game status
 const currentlyPlaying = ref<string | null>(null);
+const homeActionError = ref<string | null>(null);
+let unlistenRpcConnected: UnlistenFn | null = null;
+let unlistenRpcDisconnected: UnlistenFn | null = null;
 
 onClickOutside(searchResultContainerRef, () => {
   searchResultsIsOpen.value = false;
@@ -171,8 +174,45 @@ function sanitizeSavedHomeGame(g: Game): Game {
   };
 }
 
-// Hydrate persisted games if enabled
-onMounted(() => {
+// Hydrate persisted games if enabled & subscribe to real local Discord IPC lifecycle events
+onMounted(async () => {
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    try {
+      unlistenRpcConnected = await listen<{ app_id?: string }>('client_connected', (evt) => {
+        isConnecting.value = false;
+        isConnectedToRPC.value = true;
+        if (evt.payload?.app_id) {
+          addLog('info', `Connected local Discord Rich Presence (App ID: ${evt.payload.app_id})`);
+        }
+      });
+
+      unlistenRpcDisconnected = await listen<{ app_id?: string; error?: string }>(
+        'client_disconnected',
+        (evt) => {
+          const wasTestingOnly = isConnecting.value || isConnectedToRPC.value;
+          isConnecting.value = false;
+          isConnectedToRPC.value = false;
+          if (evt.payload?.error) {
+            addLog('warning', `Local Discord IPC unavailable: ${evt.payload.error}`);
+            // Only show error banner & clear active flag if no local Quest runner executable is running
+            const anyExeRunning = gameList.value.some((g) =>
+              g.executables.some((exe) => exe.is_running)
+            );
+            if (!anyExeRunning && wasTestingOnly) {
+              homeActionError.value = evt.payload.error;
+              for (const g of gameList.value) {
+                g.is_running = false;
+              }
+              currentlyPlaying.value = null;
+            }
+          }
+        }
+      );
+    } catch {
+      // Ignore outside Tauri shell
+    }
+  }
+
   if (!settings.value.persistGames) return;
   try {
     const raw = localStorage.getItem(SAVED_GAMES_STORAGE_KEY);
@@ -193,6 +233,17 @@ onMounted(() => {
     }
   } catch {
     // Ignore corrupted storage
+  }
+});
+
+onUnmounted(() => {
+  if (unlistenRpcConnected) {
+    unlistenRpcConnected();
+    unlistenRpcConnected = null;
+  }
+  if (unlistenRpcDisconnected) {
+    unlistenRpcDisconnected();
+    unlistenRpcDisconnected = null;
   }
 });
 
@@ -300,6 +351,7 @@ function removeGameFromList(game: Game) {
 }
 
 function selectGame(game: Game) {
+  homeActionError.value = null;
   selectedGameId.value = game?.uid;
   searchResultsIsOpen.value = false;
 }
@@ -326,15 +378,20 @@ function isGameInstalled(game: Game | null) {
   return game.is_installed ?? false;
 }
 
-// Create a dummy game
-async function createDummyGame(game: Game | null, executable: GameExecutable) {
+// Prepare local Quest runner executable
+async function createDummyGame(game: Game | null, executable: GameExecutable): Promise<boolean> {
   if (!game) {
-    return;
+    return false;
   }
+  homeActionError.value = null;
   const gameUid = game.uid;
   const gameToInstall = gameList.value.find((g) => g.uid === gameUid);
   const executableItem = gameToInstall?.executables.find((exe) => exe.name === executable.name);
-  if (gameToInstall && executableItem) {
+  if (!gameToInstall || !executableItem) {
+    return false;
+  }
+
+  try {
     const payload = {
       path: executable.path ?? '',
       executable_name: executable.filename ?? executable.name,
@@ -342,13 +399,16 @@ async function createDummyGame(game: Game | null, executable: GameExecutable) {
       app_id: gameToInstall.id,
       display_name: gameToInstall.name,
     };
-    console.log(payload);
-    const result = await invoke('create_fake_game', payload);
-    console.log('Game created:', result);
+    await invoke('create_fake_game', payload);
     gameToInstall.is_installed = true;
     executableItem.is_installed = true;
     syncPersistedGames();
     return true;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    homeActionError.value = msg;
+    addLog('error', `Failed to prepare Quest runner for ${gameToInstall.name}: ${msg}`);
+    return false;
   }
 }
 
@@ -358,10 +418,7 @@ async function installAndPlay({ game, executable }: { game: Game; executable: Ga
   }
   const gameCreated = await createDummyGame(game, executable);
   if (gameCreated) {
-    playGame({ game, executable });
-  } else {
-    console.error('Failed to create game');
-    addLog('error', 'Failed to create game');
+    await playGame({ game, executable });
   }
 }
 
@@ -374,21 +431,21 @@ function resolveRpcCoverAsset(game: Game): string | undefined {
   return `mp:app-icons/${game.id}/${hash}.png`;
 }
 
-// Sends the complete Rich Presence activity card Discord renders for official PC games.
+// Sends clean authentic Rich Presence (details: null, state: null) so Discord shows only the official game title & timer.
 function sendRichPresence(game: Game) {
   void invoke('connect_to_discord_rpc_3', {
     activity_json: JSON.stringify({
       app_id: game.id,
-      details: 'Discord Quest',
-      state: `Playing ${game.name}`,
+      details: null,
+      state: null,
       largeImageKey: resolveRpcCoverAsset(game),
-      largeImageText: game.name,
       timestamp: Math.floor(Date.now() / 1000),
       activity_kind: 0,
     }),
     action: 'connect',
   }).catch((error) => {
-    console.error('Failed to set Discord Rich Presence:', error);
+    const msg = error instanceof Error ? error.message : String(error);
+    addLog('warning', `Discord Rich Presence skipped: ${msg}`);
   });
 }
 
@@ -397,29 +454,32 @@ async function playGame({ game, executable }: { game: Game; executable: GameExec
   if (!game) {
     return;
   }
+  homeActionError.value = null;
   const gameUid = game.uid;
+  const gameToPlay = gameList.value.find((g) => g.uid === gameUid);
+  const executableItem = gameToPlay?.executables.find((exe) => exe.name === executable.name);
+  if (!gameToPlay || !executableItem) {
+    return;
+  }
+
   try {
-    console.log(`Playing game: ${gameUid}`);
-    addLog('info', `Playing game: ${game.name}`);
-    addLog('info', `Executable: ${executable.name}`);
-    currentlyPlaying.value = game.id;
-    const gameToPlay = gameList.value.find((g) => g.uid === gameUid);
-    const executableItem = gameToPlay?.executables.find((exe) => exe.name === executable.name);
-    if (gameToPlay && executableItem) {
-      const payload = {
-        name: game.name,
-        path: executable.path ?? '',
-        executable_name: executable.filename ?? executable.name,
-        path_len: executable.segments ?? 1,
-        app_id: gameToPlay.id,
-      };
-      await invoke('run_background_process', payload);
-      gameToPlay.is_running = true;
-      executableItem.is_running = true;
-      sendRichPresence(gameToPlay);
-    }
+    const payload = {
+      name: game.name,
+      path: executable.path ?? '',
+      executable_name: executable.filename ?? executable.name,
+      path_len: executable.segments ?? 1,
+      app_id: gameToPlay.id,
+    };
+    await invoke('run_background_process', payload);
+    gameToPlay.is_running = true;
+    executableItem.is_running = true;
+    currentlyPlaying.value = gameToPlay.id;
+    addLog('info', `Started game: ${game.name} (${executable.name})`);
+    sendRichPresence(gameToPlay);
   } catch (error) {
-    console.error('Failed to launch game:', error);
+    const msg = error instanceof Error ? error.message : String(error);
+    homeActionError.value = `Failed to launch ${game.name}: ${msg}`;
+    addLog('error', `Failed to launch ${game.name}: ${msg}`);
   }
 }
 
@@ -428,7 +488,7 @@ async function stopPlaying({ game, executable }: { game: Game; executable: GameE
   if (!game) {
     return;
   }
-  console.log('Stopped playing game');
+  homeActionError.value = null;
   const gameUid = game.uid;
   currentlyPlaying.value = null;
 
@@ -437,19 +497,17 @@ async function stopPlaying({ game, executable }: { game: Game; executable: GameE
   if (gameToPlay && executableItem) {
     try {
       await invoke('stop_process', {
-        exec_name: executable.filename!,
+        exec_name: executable.filename ?? executable.name,
       });
-      emit('event_disconnect');
-      isConnectedToRPC.value = false;
-      addLog('info', `Stopped game process: ${game.name}`);
-      addLog('info', `Stopped Executable: ${executable.name}`);
+      addLog('info', `Stopped game process: ${game.name} (${executable.name})`);
     } catch (error) {
-      console.error('Failed to stop game process:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
-      addLog('error', 'Failed to stop game process' + errorMessage);
-      gameToPlay.is_running = false;
-      executableItem.is_running = false;
+      homeActionError.value = `Failed to stop process: ${errorMessage}`;
+      addLog('error', `Failed to stop game process: ${errorMessage}`);
     } finally {
+      void emit('event_disconnect');
+      isConnectedToRPC.value = false;
+      isConnecting.value = false;
       gameToPlay.is_running = false;
       executableItem.is_running = false;
     }
@@ -457,15 +515,15 @@ async function stopPlaying({ game, executable }: { game: Game; executable: GameE
 }
 
 async function handleTestRPC(game: Game | null) {
+  homeActionError.value = null;
   const state = isConnectedToRPC.value ? 'disconnect' : 'connect';
 
-  console.log('Testing RPC for game:', game);
   if (!game && state === 'connect') {
     showDialog('no_game_selected');
     return;
   }
   if (state === 'disconnect' || isConnecting.value) {
-    emit('event_disconnect');
+    void emit('event_disconnect');
     isConnectedToRPC.value = false;
     if (game) {
       game.is_running = false;
@@ -481,31 +539,30 @@ async function continueRPCRisk(game: Game | null) {
   if (!game) {
     return;
   }
+  homeActionError.value = null;
   const gameUid = game.uid;
   const gameToTest = gameList.value.find((g) => g.uid === gameUid);
   if (gameToTest) {
-    console.log('Testing RPC for game:', gameToTest);
     isConnecting.value = true;
     invoke('connect_to_discord_rpc_3', {
       activity_json: JSON.stringify({
         app_id: gameToTest.id,
-        details: 'Discord Quest',
-        state: `Playing ${gameToTest.name}`,
+        details: null,
+        state: null,
         largeImageKey: resolveRpcCoverAsset(gameToTest),
-        largeImageText: gameToTest.name,
         timestamp: Math.floor(Date.now() / 1000),
         activity_kind: 0,
       }),
       action: 'connect',
     })
       .then(() => {
-        isConnectedToRPC.value = true;
         gameToTest.is_running = true;
         currentlyPlaying.value = gameToTest.id;
-        isConnecting.value = false;
       })
       .catch((error) => {
-        console.error('Failed to connect experimental RPC:', error);
+        const msg = error instanceof Error ? error.message : String(error);
+        homeActionError.value = `Failed to start Discord RPC: ${msg}`;
+        addLog('error', `Failed to start Discord RPC: ${msg}`);
         isConnecting.value = false;
       });
 
@@ -971,6 +1028,14 @@ provide<GameActionsProvider>(GameActionsKey, {
                 {{ alias }}
               </span>
             </div>
+          </div>
+
+          <!-- Inline Action Error Banner -->
+          <div
+            v-if="homeActionError"
+            class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+          >
+            {{ homeActionError }}
           </div>
 
           <!-- Core Executables Launcher -->

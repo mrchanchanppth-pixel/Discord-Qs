@@ -402,10 +402,12 @@ pub async fn set_hypesquad_house(
             .body(json_body.to_string());
     }
 
-    let response = request
-        .send()
-        .await
-        .map_err(|e| format!("Network error contacting Discord HypeSquad API: {}", e))?;
+    let response = request.send().await.map_err(|e| {
+        ps5_gateway::redact_sensitive_text(
+            &format!("Network error contacting Discord HypeSquad API: {}", e),
+            Some(&resolved_token),
+        )
+    })?;
 
     let status_code = response.status().as_u16();
     if status_code == 200 || status_code == 204 {
@@ -415,10 +417,9 @@ pub async fn set_hypesquad_house(
     }
 
     let err_body = response.text().await.unwrap_or_default();
-    Err(format_discord_http_error(
-        status_code,
-        &err_body,
-        "updating HypeSquad house",
+    Err(ps5_gateway::redact_sensitive_text(
+        &format_discord_http_error(status_code, &err_body, "updating HypeSquad house"),
+        Some(&resolved_token),
     ))
 }
 
@@ -443,19 +444,28 @@ pub async fn get_hypesquad_house(
         .header("Referer", "https://discord.com/channels/@me")
         .send()
         .await
-        .map_err(|e| format!("Network error querying Discord profile: {}", e))?;
+        .map_err(|e| {
+            ps5_gateway::redact_sensitive_text(
+                &format!("Network error querying Discord profile: {}", e),
+                Some(&resolved_token),
+            )
+        })?;
 
     let status_code = response.status().as_u16();
     let body = response
         .text()
         .await
-        .map_err(|e| format!("Failed to read Discord profile response: {}", e))?;
+        .map_err(|e| {
+            ps5_gateway::redact_sensitive_text(
+                &format!("Failed to read Discord profile response: {}", e),
+                Some(&resolved_token),
+            )
+        })?;
 
     if !response_is_ok(status_code) {
-        return Err(format_discord_http_error(
-            status_code,
-            &body,
-            "fetching current HypeSquad house",
+        return Err(ps5_gateway::redact_sensitive_text(
+            &format_discord_http_error(status_code, &body, "fetching current HypeSquad house"),
+            Some(&resolved_token),
         ));
     }
 
@@ -683,12 +693,27 @@ pub fn normalize_streaming_url(raw_url: Option<&str>) -> Result<String, String> 
     }
 }
 
-/// Builds a Discord Gateway `type: 1` (Streaming) activity object.
+#[derive(Debug, Clone, Serialize)]
+struct StreamingActivityPayload {
+    name: String,
+    #[serde(rename = "type")]
+    kind: u8,
+    url: String,
+    application_id: String,
+    timestamps: PcGameTimestamps,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<String>,
+}
+
+/// Builds a clean Discord Gateway `type: 1` (Streaming) activity object
+/// with `details: None` and `state: None` so no custom subtitle strings are sent.
 pub fn build_streaming_activity(
     stream_name: &str,
     stream_url: &str,
     app_id: &str,
-    details: Option<&str>,
+    _details: Option<&str>,
     started_at_ms: u64,
 ) -> Value {
     let clean_name = {
@@ -708,21 +733,29 @@ pub fn build_streaming_activity(
         }
     };
 
-    let mut activity = json!({
-        "name": clean_name,
-        "type": 1,
-        "url": stream_url.trim(),
-        "application_id": clean_app_id,
-        "timestamps": {
-            "start": started_at_ms
-        }
-    });
+    let payload = StreamingActivityPayload {
+        name: clean_name.to_string(),
+        kind: 1,
+        url: stream_url.trim().to_string(),
+        application_id: clean_app_id.to_string(),
+        timestamps: PcGameTimestamps {
+            start: started_at_ms,
+        },
+        details: None,
+        state: None,
+    };
 
-    if let Some(det) = details.map(str::trim).filter(|s| !s.is_empty()) {
-        activity["details"] = Value::String(det.to_string());
-    }
-
-    activity
+    serde_json::to_value(payload).unwrap_or_else(|_| {
+        json!({
+            "name": clean_name,
+            "type": 1,
+            "url": stream_url.trim(),
+            "application_id": clean_app_id,
+            "timestamps": {
+                "start": started_at_ms
+            }
+        })
+    })
 }
 
 pub fn compute_percentage(done: u64, total: u64) -> f64 {
@@ -1633,14 +1666,16 @@ mod tests {
             "Night Stream",
             "https://www.twitch.tv/discord",
             "356875221078245376",
-            Some("Rank Grind"),
+            Some("Discord Quest"),
             1_765_006_800_000,
         );
+        assert_eq!(stream_act.as_object().unwrap().len(), 5);
         assert_eq!(stream_act["type"], 1);
         assert_eq!(stream_act["name"], "Night Stream");
         assert_eq!(stream_act["url"], "https://www.twitch.tv/discord");
         assert_eq!(stream_act["application_id"], "356875221078245376");
-        assert_eq!(stream_act["details"], "Rank Grind");
+        assert!(stream_act.get("details").is_none());
+        assert!(stream_act.get("state").is_none());
         assert_eq!(stream_act["timestamps"]["start"], 1_765_006_800_000u64);
     }
 

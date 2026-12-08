@@ -194,7 +194,6 @@ function getFilename(executable: GameExecutable) {
 }
 
 function handleLaunch(executable: GameExecutable) {
-  console.log('Launching game:', props.game);
   if (executable.is_running) {
     emit('stop', {
       game: props.game,

@@ -17,6 +17,7 @@ export default defineConfig(async () => ({
 
   build: {
     chunkSizeWarningLimit: 15000,
+    sourcemap: false,
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

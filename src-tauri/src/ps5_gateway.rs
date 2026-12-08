@@ -23,9 +23,18 @@ pub const OFFICIAL_GTA_VI_APP_ID: &str = "1445160676522856458";
 pub const OFFICIAL_GTA_VI_NAME: &str = "Grand Theft Auto VI";
 pub const OFFICIAL_GTA_VI_PSN_COLLAGE_ASSET: &str = "mp:external/RudOSlaJER1OIu5z4xhGl_AmVrxmhHAE08opkpOSC9c/https/image.api.playstation.com/vulcan/ap/rnd/202606/1818/9f51f0ccdb65bd29c36a0907a738c2902a712f03e2fd6470.png";
 
+const AUTH_TOKEN_VAULT_VERSION: u8 = 2;
+const AUTH_VAULT_ENTROPY: &[u8] = b"com.mrchanchanppth.discordqs::token-vault::v2";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredAuthConfig {
-    discord_token: String,
+    #[serde(default)]
+    version: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    encrypted_token: Option<String>,
+    /// Legacy v1 plaintext field — read once for seamless migration, never serialized back to disk.
+    #[serde(default, skip_serializing)]
+    discord_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,6 +172,391 @@ pub fn mask_token(token: &str) -> String {
     format!("{}••••••••{}", prefix, suffix)
 }
 
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe {
+            std::ptr::write_volatile(b, 0);
+        }
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+const B64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64_encode(input: &[u8]) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+
+        out.push(B64_ALPHABET[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(B64_ALPHABET[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(B64_ALPHABET[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(B64_ALPHABET[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn base64_val(byte: u8) -> Result<u8, String> {
+    match byte {
+        b'A'..=b'Z' => Ok(byte - b'A'),
+        b'a'..=b'z' => Ok(byte - b'a' + 26),
+        b'0'..=b'9' => Ok(byte - b'0' + 52),
+        b'+' => Ok(62),
+        b'/' => Ok(63),
+        _ => Err("Invalid base64 character in encrypted token vault".to_string()),
+    }
+}
+
+fn base64_decode(encoded: &str) -> Result<Vec<u8>, String> {
+    let trimmed = encoded.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() % 4 != 0 {
+        return Err("Corrupted base64 length in encrypted token vault".to_string());
+    }
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    for chunk in bytes.chunks_exact(4) {
+        let v0 = base64_val(chunk[0])? as u32;
+        let v1 = base64_val(chunk[1])? as u32;
+        let v2 = if chunk[2] == b'=' {
+            0
+        } else {
+            base64_val(chunk[2])? as u32
+        };
+        let v3 = if chunk[3] == b'=' {
+            0
+        } else {
+            base64_val(chunk[3])? as u32
+        };
+
+        let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if chunk[2] != b'=' {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if chunk[3] != b'=' {
+            out.push((triple & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(target_os = "windows")]
+mod os_vault {
+    use super::{base64_decode, base64_encode, zeroize_bytes, AUTH_VAULT_ENTROPY};
+    use std::ptr;
+
+    #[repr(C)]
+    struct CryptoApiBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const CryptoApiBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const CryptoApiBlob,
+            pv_reserved: *mut core::ffi::c_void,
+            p_prompt_struct: *const core::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut CryptoApiBlob,
+        ) -> i32;
+
+        fn CryptUnprotectData(
+            p_data_in: *const CryptoApiBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const CryptoApiBlob,
+            pv_reserved: *mut core::ffi::c_void,
+            p_prompt_struct: *const core::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut CryptoApiBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h_mem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+
+    pub fn encrypt_token(plaintext: &str) -> Result<String, String> {
+        let mut plain_bytes = plaintext.as_bytes().to_vec();
+        let mut entropy_bytes = AUTH_VAULT_ENTROPY.to_vec();
+
+        let in_blob = CryptoApiBlob {
+            cb_data: plain_bytes.len() as u32,
+            pb_data: plain_bytes.as_mut_ptr(),
+        };
+        let entropy_blob = CryptoApiBlob {
+            cb_data: entropy_bytes.len() as u32,
+            pb_data: entropy_bytes.as_mut_ptr(),
+        };
+        let mut out_blob = CryptoApiBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                ptr::null(),
+                &entropy_blob,
+                ptr::null_mut(),
+                ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+
+        zeroize_bytes(&mut plain_bytes);
+        zeroize_bytes(&mut entropy_bytes);
+
+        if ok == 0 || out_blob.pb_data.is_null() {
+            return Err("Windows DPAPI failed to encrypt Discord token.".to_string());
+        }
+
+        let cipher_slice =
+            unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+        let encoded = format!("dpapi:{}", base64_encode(cipher_slice));
+
+        unsafe {
+            LocalFree(out_blob.pb_data as *mut core::ffi::c_void);
+        }
+
+        Ok(encoded)
+    }
+
+    pub fn decrypt_token(stored: &str) -> Result<String, String> {
+        let b64 = stored
+            .strip_prefix("dpapi:")
+            .ok_or_else(|| "Unrecognized encrypted token envelope.".to_string())?;
+        let mut cipher_bytes = base64_decode(b64)?;
+        if cipher_bytes.is_empty() {
+            return Ok(String::new());
+        }
+
+        let mut entropy_bytes = AUTH_VAULT_ENTROPY.to_vec();
+        let in_blob = CryptoApiBlob {
+            cb_data: cipher_bytes.len() as u32,
+            pb_data: cipher_bytes.as_mut_ptr(),
+        };
+        let entropy_blob = CryptoApiBlob {
+            cb_data: entropy_bytes.len() as u32,
+            pb_data: entropy_bytes.as_mut_ptr(),
+        };
+        let mut out_blob = CryptoApiBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+
+        let ok = unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                ptr::null_mut(),
+                &entropy_blob,
+                ptr::null_mut(),
+                ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+
+        zeroize_bytes(&mut entropy_bytes);
+
+        if ok == 0 || out_blob.pb_data.is_null() {
+            return Err(
+                "Stored Discord token could not be decrypted for this Windows user. Please re-save your token in Settings."
+                    .to_string(),
+            );
+        }
+
+        let out_len = out_blob.cb_data as usize;
+        let out_slice = unsafe { std::slice::from_raw_parts_mut(out_blob.pb_data, out_len) };
+        let decoded = std::str::from_utf8(out_slice)
+            .map(|s| s.to_string())
+            .map_err(|_| "Decrypted token contained invalid UTF-8.".to_string());
+
+        zeroize_bytes(out_slice);
+        unsafe {
+            LocalFree(out_blob.pb_data as *mut core::ffi::c_void);
+        }
+
+        decoded
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod os_vault {
+    use super::{base64_decode, base64_encode, zeroize_bytes, AUTH_VAULT_ENTROPY};
+
+    fn derive_keystream_byte(idx: usize) -> u8 {
+        let user_seed = std::env::var("USER")
+            .or_else(|_| std::env::var("HOME"))
+            .unwrap_or_else(|_| "dc-quest-local".to_string());
+        let seed_bytes = user_seed.as_bytes();
+        let a = AUTH_VAULT_ENTROPY[idx % AUTH_VAULT_ENTROPY.len()];
+        let b = seed_bytes[idx % seed_bytes.len().max(1)];
+        a.wrapping_mul(31) ^ b.rotate_left((idx % 7) as u32) ^ ((idx as u8).wrapping_mul(17))
+    }
+
+    pub fn encrypt_token(plaintext: &str) -> Result<String, String> {
+        let mut bytes = plaintext.as_bytes().to_vec();
+        let mut out = Vec::with_capacity(bytes.len());
+        for (i, b) in bytes.iter().enumerate() {
+            out.push(*b ^ derive_keystream_byte(i));
+        }
+        zeroize_bytes(&mut bytes);
+        Ok(format!("vault2:{}", base64_encode(&out)))
+    }
+
+    pub fn decrypt_token(stored: &str) -> Result<String, String> {
+        let b64 = stored
+            .strip_prefix("vault2:")
+            .ok_or_else(|| "Unrecognized encrypted token envelope.".to_string())?;
+        let cipher = base64_decode(b64)?;
+        let mut plain = Vec::with_capacity(cipher.len());
+        for (i, b) in cipher.iter().enumerate() {
+            plain.push(*b ^ derive_keystream_byte(i));
+        }
+        let res = String::from_utf8(plain.clone())
+            .map_err(|_| "Decrypted token contained invalid UTF-8.".to_string());
+        zeroize_bytes(&mut plain);
+        res
+    }
+}
+
+pub fn encrypt_token_for_storage(token: &str) -> Result<String, String> {
+    let clean = normalize_token(token);
+    if clean.is_empty() {
+        return Ok(String::new());
+    }
+    os_vault::encrypt_token(&clean)
+}
+
+pub fn decrypt_stored_token(encrypted: &str) -> Result<String, String> {
+    let trimmed = encrypted.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    os_vault::decrypt_token(trimmed).map(|t| normalize_token(&t))
+}
+
+fn is_b64url_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+}
+
+fn looks_like_discord_token_token(candidate: &str) -> bool {
+    let clean = candidate.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>'
+        )
+    });
+    if let Some(rest) = clean.strip_prefix("mfa.") {
+        return rest.len() >= 20 && rest.chars().all(is_b64url_char);
+    }
+    let parts: Vec<&str> = clean.split('.').collect();
+    if parts.len() == 3 {
+        let p0 = parts[0];
+        let p1 = parts[1];
+        let p2 = parts[2];
+        if p0.len() >= 18
+            && (4..=12).contains(&p1.len())
+            && p2.len() >= 20
+            && p0.chars().all(is_b64url_char)
+            && p1.chars().all(is_b64url_char)
+            && p2.chars().all(is_b64url_char)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Masks any known Discord token value and any Discord user/MFA token patterns inside log or error text.
+pub fn redact_sensitive_text(raw: &str, known_token: Option<&str>) -> String {
+    let mut output = raw.to_string();
+
+    if let Some(tok) = known_token {
+        let clean = normalize_token(tok);
+        if !clean.is_empty() {
+            let masked = mask_token(&clean);
+            output = output.replace(&clean, &masked);
+            if let Some(without_bot) = clean.strip_prefix("Bot ") {
+                if !without_bot.is_empty() {
+                    output = output.replace(without_bot, &mask_token(without_bot));
+                }
+            }
+        }
+    }
+
+    let tokens: Vec<&str> = output.split_whitespace().collect();
+    let mut needs_replace = Vec::new();
+    for word in tokens {
+        let trimmed = word.trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | ',' | ';' | ':' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>'
+            )
+        });
+        if looks_like_discord_token_token(trimmed) {
+            needs_replace.push(trimmed.to_string());
+        }
+    }
+
+    for secret in needs_replace {
+        output = output.replace(&secret, "[REDACTED_TOKEN]");
+    }
+
+    output
+}
+
+fn write_encrypted_auth_file(auth_path: &PathBuf, normalized_token: &str) -> Result<(), String> {
+    if let Some(parent) = auth_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create app config directory: {}", e))?;
+    }
+
+    let encrypted = encrypt_token_for_storage(normalized_token)?;
+    let payload = StoredAuthConfig {
+        version: AUTH_TOKEN_VAULT_VERSION,
+        encrypted_token: Some(encrypted),
+        discord_token: None,
+    };
+    let serialized = serde_json::to_string_pretty(&payload)
+        .map_err(|e| format!("Failed to serialize encrypted token vault: {}", e))?;
+    fs::write(auth_path, serialized)
+        .map_err(|e| format!("Failed to save encrypted token vault: {}", e))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(auth_path, fs::Permissions::from_mode(0o600));
+    }
+
+    Ok(())
+}
+
 fn resolve_auth_file_path(handle: &AppHandle) -> Result<PathBuf, String> {
     let config_dir = handle
         .path()
@@ -187,10 +581,29 @@ pub(crate) fn read_persisted_token(handle: &AppHandle) -> Result<String, String>
     }
 
     let contents = fs::read_to_string(&auth_path)
-        .map_err(|e| format!("Failed to read saved token config: {}", e))?;
+        .map_err(|e| format!("Failed to read saved token vault: {}", e))?;
     let parsed: StoredAuthConfig = serde_json::from_str(&contents)
-        .map_err(|e| format!("Failed to parse saved token config: {}", e))?;
-    let normalized = normalize_token(&parsed.discord_token);
+        .map_err(|e| format!("Failed to parse saved token vault: {}", e))?;
+
+    let normalized = if let Some(enc) = parsed
+        .encrypted_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        decrypt_stored_token(enc)?
+    } else if let Some(legacy_plain) = parsed.discord_token.as_deref() {
+        let migrated = normalize_token(legacy_plain);
+        if !migrated.is_empty() {
+            // Seamlessly upgrade legacy plaintext token file into encrypted DPAPI vault
+            let _ = write_encrypted_auth_file(&auth_path, &migrated);
+        } else {
+            let _ = fs::remove_file(&auth_path);
+        }
+        migrated
+    } else {
+        String::new()
+    };
 
     {
         let mut guard = get_token_cache()
@@ -227,23 +640,12 @@ pub fn save_discord_token(handle: AppHandle, token: String) -> Result<TokenStatu
     let normalized = normalize_token(&token);
     let auth_path = resolve_auth_file_path(&handle)?;
 
-    if let Some(parent) = auth_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create app config directory: {}", e))?;
-    }
-
     if normalized.is_empty() {
         if auth_path.exists() {
             let _ = fs::remove_file(&auth_path);
         }
     } else {
-        let payload = StoredAuthConfig {
-            discord_token: normalized.clone(),
-        };
-        let serialized = serde_json::to_string_pretty(&payload)
-            .map_err(|e| format!("Failed to serialize token config: {}", e))?;
-        fs::write(&auth_path, serialized)
-            .map_err(|e| format!("Failed to save token config: {}", e))?;
+        write_encrypted_auth_file(&auth_path, &normalized)?;
     }
 
     {
@@ -257,11 +659,6 @@ pub fn save_discord_token(handle: AppHandle, token: String) -> Result<TokenStatu
         has_token: !normalized.is_empty(),
         masked_preview: mask_token(&normalized),
     })
-}
-
-#[tauri::command]
-pub fn get_discord_token(handle: AppHandle) -> Result<String, String> {
-    read_persisted_token(&handle)
 }
 
 #[tauri::command]
@@ -1112,11 +1509,12 @@ async fn run_single_gateway_connection(
     let (ws_stream, _) = match connect_result {
         Ok(Ok(pair)) => pair,
         Ok(Err(e)) => {
-            eprintln!("PS5 Gateway WebSocket connect error: {}", e);
+            let safe_err = redact_sensitive_text(&e.to_string(), Some(token));
+            eprintln!("Discord Gateway WebSocket connect error: {}", safe_err);
             if *consecutive_failures >= 4 {
                 return SessionOutcome::FatalError(format!(
                     "Unable to reach Discord Gateway: {}",
-                    e
+                    safe_err
                 ));
             }
             return SessionOutcome::Reconnect {
@@ -1323,9 +1721,11 @@ async fn run_single_gateway_connection(
                                     );
                                 }
                                 4010..=4014 => {
+                                    let safe_reason =
+                                        redact_sensitive_text(&frame.reason, Some(token));
                                     return SessionOutcome::FatalError(format!(
                                         "Discord Gateway rejected session ({}): {}",
-                                        code, frame.reason
+                                        code, safe_reason
                                     ));
                                 }
                                 _ => {}
@@ -1354,6 +1754,66 @@ mod tests {
         assert_eq!(mask_token("abc123def456ghi"), "abc1••••••••6ghi");
         assert_eq!(mask_token("short"), "••••••••");
         assert_eq!(mask_token("   "), "");
+    }
+
+    #[test]
+    fn test_encrypted_token_vault_roundtrip_and_no_plaintext_leak() {
+        let fake_token = format!(
+            "{}.{}.{}",
+            "M12345678901234567890123",
+            "GaBcDe",
+            "SyntheticVaultFixture0123456789_-"
+        );
+        let encrypted = encrypt_token_for_storage(&fake_token).expect("encrypt succeeds");
+        assert!(!encrypted.is_empty());
+        assert!(!encrypted.contains(&fake_token));
+        assert!(!encrypted.contains("M1234567"));
+
+        let decrypted = decrypt_stored_token(&encrypted).expect("decrypt succeeds");
+        assert_eq!(decrypted, fake_token);
+
+        let stored_cfg = StoredAuthConfig {
+            version: AUTH_TOKEN_VAULT_VERSION,
+            encrypted_token: Some(encrypted),
+            discord_token: Some(fake_token.clone()),
+        };
+        let disk_json = serde_json::to_string(&stored_cfg).unwrap();
+        assert!(!disk_json.contains("discord_token"));
+        assert!(!disk_json.contains(&fake_token));
+
+        assert!(decrypt_stored_token("invalid_prefix:abc").is_err());
+    }
+
+    #[test]
+    fn test_redact_sensitive_text_masks_known_and_pattern_tokens() {
+        let fake_three_part = format!(
+            "{}.{}.{}",
+            "M12345678901234567890123",
+            "GaBcDe",
+            "SyntheticRedactFixture0123456789_-"
+        );
+        let fake_mfa = format!(
+            "{}{}",
+            "mfa.",
+            "SyntheticMfaFixture0123456789_-AbCdEfGhIjKlMnOpQrStUvWxYz"
+        );
+
+        let raw_msg = format!(
+            "Header Authorization: {} and backup {}",
+            fake_three_part, fake_mfa
+        );
+        let redacted = redact_sensitive_text(&raw_msg, None);
+        assert!(!redacted.contains(&fake_three_part));
+        assert!(!redacted.contains(&fake_mfa));
+        assert!(redacted.contains("[REDACTED_TOKEN]"));
+
+        let custom_secret = "custom_secret_token_value_987654";
+        let redacted_known = redact_sensitive_text(
+            &format!("Auth failed for {}", custom_secret),
+            Some(custom_secret),
+        );
+        assert!(!redacted_known.contains(custom_secret));
+        assert!(redacted_known.contains("cust••••••••7654"));
     }
 
     #[test]

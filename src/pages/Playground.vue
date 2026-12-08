@@ -61,9 +61,9 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import { emit } from '@tauri-apps/api/event';
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { useGlobalState } from '@/composables/app-state';
 
 const ActivityKind = {
@@ -74,30 +74,39 @@ const ActivityKind = {
 } as const;
 
 const isConnected = ref(false);
+let unlistenConnected: UnlistenFn | null = null;
+let unlistenDisconnected: UnlistenFn | null = null;
 
-const { logs, clearLogs } = useGlobalState();
+const { logs, addLog, clearLogs } = useGlobalState();
 
-function discordTest() {
-  const appIdCode = '1361728268088381706';
+async function discordTest() {
+  const appIdCode = '356875221078245376';
 
   if (isConnected.value) {
-    console.log('Disconnecting from Discord');
-    emit('event_disconnect');
+    await emit('event_disconnect');
     isConnected.value = false;
+    addLog('info', 'Disconnected local Discord RPC test');
     return;
   }
 
-  invoke('connect_to_discord_rpc_3', {
-    activity_json: JSON.stringify({
-      app_id: appIdCode,
-      details: 'Testing Rich Presence',
-      state: 'Playground Session',
-      activity_kind: ActivityKind.Watching,
-      timestamp: createAgoTimestamp('1h 30m'),
-    }),
-    action: 'connect',
-  });
-  isConnected.value = true;
+  try {
+    await invoke('connect_to_discord_rpc_3', {
+      activity_json: JSON.stringify({
+        app_id: appIdCode,
+        details: null,
+        state: null,
+        activity_kind: ActivityKind.Playing,
+        timestamp: createAgoTimestamp('1h 30m'),
+      }),
+      action: 'connect',
+    });
+    isConnected.value = true;
+    addLog('info', 'Connecting clean local Discord Rich Presence...');
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    isConnected.value = false;
+    addLog('error', `Discord RPC test failed: ${msg}`);
+  }
 }
 
 function createAgoTimestamp(input: string) {
@@ -120,7 +129,35 @@ function createAgoTimestamp(input: string) {
   return Math.floor(date.getTime() / 1000);
 }
 
-onMounted(() => {});
+onMounted(async () => {
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    try {
+      unlistenConnected = await listen<{ app_id?: string }>('client_connected', (evt) => {
+        isConnected.value = true;
+        addLog('info', `Discord IPC connected (App ID: ${evt.payload?.app_id ?? 'unknown'})`);
+      });
+      unlistenDisconnected = await listen<{ error?: string }>('client_disconnected', (evt) => {
+        isConnected.value = false;
+        if (evt.payload?.error) {
+          addLog('error', `Discord IPC disconnected: ${evt.payload.error}`);
+        }
+      });
+    } catch {
+      // Ignore outside Tauri shell
+    }
+  }
+});
+
+onUnmounted(() => {
+  if (unlistenConnected) {
+    unlistenConnected();
+    unlistenConnected = null;
+  }
+  if (unlistenDisconnected) {
+    unlistenDisconnected();
+    unlistenDisconnected = null;
+  }
+});
 </script>
 
 <style scoped></style>

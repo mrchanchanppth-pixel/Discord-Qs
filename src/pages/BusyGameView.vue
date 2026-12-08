@@ -486,9 +486,16 @@ const badgeBannerPreview = computed(() => {
       title:
         varietySelection.value === 'batch:25'
           ? '25 Verified Games Batch'
-          : `Tier ${t.visualTier} — ${t.tierName}`,
+          : varietySelection.value === 'pool:130'
+            ? '130 Verified Games Pool'
+            : `Tier ${t.visualTier} — ${t.tierName}`,
       subtitle: `${t.gamesCount} unique verified desktop titles · ${formatDurationHuman(t.realSeconds)} total cycle`,
-      ribbon: varietySelection.value === 'batch:25' ? '25 GAMES' : `TIER ${t.visualTier}`,
+      ribbon:
+        varietySelection.value === 'batch:25'
+          ? '25 GAMES'
+          : varietySelection.value === 'pool:130'
+            ? '130 GAMES'
+            : `TIER ${t.visualTier}`,
     };
   }
 
@@ -698,83 +705,21 @@ const authenticatedUsername = computed(
   () => levelingProgress.value.username || hypesquadStatus.value.username || null
 );
 
-// Browser Preview Simulation (only used outside Tauri desktop shell)
-let previewSimTimer: ReturnType<typeof setInterval> | null = null;
-
-function stopPreviewSimulation() {
-  if (previewSimTimer !== null) {
-    clearInterval(previewSimTimer);
-    previewSimTimer = null;
-  }
-}
-
-function startPreviewSimulation(initial: BadgeLevelingProgress) {
-  stopPreviewSimulation();
-  levelingProgress.value = {
-    ...initial,
-    state: 'running',
-    username: 'preview_user',
-  };
-
-  previewSimTimer = setInterval(() => {
-    const cur = levelingProgress.value;
-    if (!cur.is_active) {
-      stopPreviewSimulation();
-      return;
-    }
-    const nextElapsed = cur.elapsed_seconds + 1;
-    if (nextElapsed >= cur.target_seconds) {
-      levelingProgress.value = {
-        ...cur,
-        state: 'completed',
-        is_active: false,
-        current_step: cur.total_steps,
-        elapsed_seconds: cur.target_seconds,
-        effective_elapsed_seconds: cur.target_effective_seconds,
-        percentage: 100,
-      };
-      stopPreviewSimulation();
-      return;
-    }
-
-    const nextEffective = Math.min(
-      cur.target_effective_seconds,
-      nextElapsed * cur.multiplier
-    );
-    const nextStep =
-      cur.mode === 'game_variety'
-        ? Math.min(cur.total_steps, Math.floor(nextElapsed / VARIETY_STEP_SECONDS) + 1)
-        : 1;
-    const nextPct =
-      cur.target_effective_seconds > 0
-        ? Math.min(100, (nextEffective / cur.target_effective_seconds) * 100)
-        : 100;
-
-    levelingProgress.value = {
-      ...cur,
-      current_step: nextStep,
-      current_label:
-        cur.mode === 'game_variety'
-          ? `Verified Game #${nextStep} (${nextStep}/${cur.total_steps})`
-          : cur.current_label,
-      elapsed_seconds: nextElapsed,
-      effective_elapsed_seconds: nextEffective,
-      percentage: Number(nextPct.toFixed(2)),
-    };
-  }, 1000);
-}
-
 // HypeSquad Actions
 async function fetchCurrentHypesquad() {
   if (!isTauriEnvironment() || !hasDiscordToken.value) return;
   try {
     const status = await invoke<HypeSquadStatus>('get_hypesquad_house');
-    hypesquadStatus.value = status;
+    hypesquadStatus.value = {
+      ...status,
+      username: status.username ?? hypesquadStatus.value.username,
+    };
     if (status.house !== 'none') {
       previewHypesquadHouse.value = status.house;
     }
-  } catch {
-    // Non-blocking profile badge check
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    addLog('warning', `Unable to read current HypeSquad status: ${msg}`);
   }
 }
 
@@ -783,50 +728,36 @@ async function handleSelectHypesquadHouse(house: HypeSquadHouseKey) {
   hypesquadFeedback.value = null;
   actionError.value = null;
 
-  if (isTauriEnvironment()) {
-    await refreshTokenStatus();
-    if (!hasDiscordToken.value) {
-      hypesquadFeedback.value = {
-        type: 'error',
-        message: 'No Discord User Token saved. Click "Set Token in Settings" first.',
-      };
-      return;
-    }
+  if (!isTauriEnvironment()) {
+    hypesquadFeedback.value = {
+      type: 'error',
+      message: 'HypeSquad switching requires the DC Quest desktop application.',
+    };
+    return;
+  }
+
+  await refreshTokenStatus();
+  if (!hasDiscordToken.value) {
+    hypesquadFeedback.value = {
+      type: 'error',
+      message: 'No Discord User Token saved. Click "Set Token in Settings" first.',
+    };
+    return;
   }
 
   isUpdatingHypesquad.value = house;
   try {
-    if (isTauriEnvironment()) {
-      const updated = await invoke<HypeSquadStatus>('set_hypesquad_house', { house });
-      hypesquadStatus.value = updated;
-      const msg =
-        house === 'none'
-          ? 'Removed HypeSquad badge from your Discord profile.'
-          : `Switched HypeSquad house to ${updated.house_name}.`;
-      hypesquadFeedback.value = { type: 'success', message: msg };
-      addLog('info', msg);
-    } else {
-      const displayMap: Record<HypeSquadHouseKey, { id: number | null; name: string }> = {
-        bravery: { id: 1, name: 'Bravery' },
-        brilliance: { id: 2, name: 'Brilliance' },
-        balance: { id: 3, name: 'Balance' },
-        none: { id: null, name: 'None' },
-      };
-      const meta = displayMap[house];
-      hypesquadStatus.value = {
-        house,
-        house_id: meta.id,
-        house_name: meta.name,
-        username: 'preview_user',
-      };
-      hypesquadFeedback.value = {
-        type: 'success',
-        message:
-          house === 'none'
-            ? 'Removed HypeSquad badge (Preview).'
-            : `Switched HypeSquad house to ${meta.name} (Preview).`,
-      };
-    }
+    const updated = await invoke<HypeSquadStatus>('set_hypesquad_house', { house });
+    hypesquadStatus.value = {
+      ...updated,
+      username: updated.username ?? hypesquadStatus.value.username,
+    };
+    const msg =
+      house === 'none'
+        ? 'Removed HypeSquad badge from your Discord profile.'
+        : `Switched HypeSquad house to ${updated.house_name}.`;
+    hypesquadFeedback.value = { type: 'success', message: msg };
+    addLog('info', msg);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     hypesquadFeedback.value = { type: 'error', message: msg };
@@ -854,116 +785,45 @@ async function handlePrimaryAction() {
     return;
   }
 
-  if (isTauriEnvironment()) {
-    await refreshTokenStatus();
-    if (!hasDiscordToken.value) {
-      actionError.value =
-        'No Discord User Token saved. Click "Set Token in Settings" to authenticate first.';
-      return;
-    }
+  if (!isTauriEnvironment()) {
+    actionError.value = 'Busy Game requires the DC Quest desktop application.';
+    return;
+  }
+
+  await refreshTokenStatus();
+  if (!hasDiscordToken.value) {
+    actionError.value =
+      'No Discord User Token saved. Click "Set Token in Settings" to authenticate first.';
+    return;
   }
 
   isSubmittingAction.value = true;
   try {
-    if (isTauriEnvironment()) {
-      let started: BadgeLevelingProgress;
-      if (selectedMode.value === 'game_time') {
-        const t = resolvedGameTimeTarget.value;
-        started = await invoke<BadgeLevelingProgress>('start_game_time_leveling', {
-          tier: t.tier,
-          targetHours: t.tier === null ? t.hours : null,
-        });
-      } else if (selectedMode.value === 'game_variety') {
-        const t = resolvedVarietyTarget.value;
-        started = await invoke<BadgeLevelingProgress>('start_game_variety_leveling', {
-          gameCount: t.gamesCount,
-          intervalSeconds: VARIETY_STEP_SECONDS,
-        });
-      } else {
-        const t = resolvedStreamingTarget.value;
-        started = await invoke<BadgeLevelingProgress>('start_streaming_time_leveling', {
-          tier: t.tier,
-          targetHours: t.tier === null ? t.hours : null,
-        });
-      }
-      levelingProgress.value = started;
-      addLog(
-        'info',
-        `Started Busy Game: ${preStartSummary.value.modeName} (${preStartSummary.value.targetText})`
-      );
+    let started: BadgeLevelingProgress;
+    if (selectedMode.value === 'game_time') {
+      const t = resolvedGameTimeTarget.value;
+      started = await invoke<BadgeLevelingProgress>('start_game_time_leveling', {
+        tier: t.tier,
+        targetHours: t.tier === null ? t.hours : null,
+      });
+    } else if (selectedMode.value === 'game_variety') {
+      const t = resolvedVarietyTarget.value;
+      started = await invoke<BadgeLevelingProgress>('start_game_variety_leveling', {
+        gameCount: t.gamesCount,
+        intervalSeconds: VARIETY_STEP_SECONDS,
+      });
     } else {
-      if (selectedMode.value === 'game_time') {
-        const t = resolvedGameTimeTarget.value;
-        const effSecs = Math.max(1, Math.round(t.hours * 3600));
-        startPreviewSimulation({
-          mode: 'game_time',
-          state: 'running',
-          is_active: true,
-          current_step: 1,
-          total_steps: 1,
-          current_label: `Multi-Game PC Presence (${default4xGames.value.map((g) => g.name).join(', ')})`,
-          active_app_ids: default4xGames.value.map((g) => g.app_id),
-          elapsed_seconds: 0,
-          target_seconds: t.realSeconds,
-          effective_elapsed_seconds: 0,
-          target_effective_seconds: effSecs,
-          multiplier: GAME_TIME_SPEED_MULTIPLIER,
-          percentage: 0,
-          tier: t.tier,
-          tier_name: null,
-          target_hours: t.hours,
-          started_at_ms: Date.now(),
-          username: 'preview_user',
-          error: null,
-        });
-      } else if (selectedMode.value === 'game_variety') {
-        const t = resolvedVarietyTarget.value;
-        startPreviewSimulation({
-          mode: 'game_variety',
-          state: 'running',
-          is_active: true,
-          current_step: 1,
-          total_steps: t.gamesCount,
-          current_label: `Hob (1/${t.gamesCount})`,
-          active_app_ids: ['372440317493903380'],
-          elapsed_seconds: 0,
-          target_seconds: t.realSeconds,
-          effective_elapsed_seconds: 0,
-          target_effective_seconds: t.realSeconds,
-          multiplier: 1,
-          percentage: 0,
-          tier: null,
-          tier_name: null,
-          target_hours: null,
-          started_at_ms: Date.now(),
-          username: 'preview_user',
-          error: null,
-        });
-      } else {
-        const t = resolvedStreamingTarget.value;
-        startPreviewSimulation({
-          mode: 'streaming_time',
-          state: 'running',
-          is_active: true,
-          current_step: 1,
-          total_steps: 1,
-          current_label: 'Streaming: Discord Stream (https://www.twitch.tv/discord)',
-          active_app_ids: ['356875221078245376'],
-          elapsed_seconds: 0,
-          target_seconds: t.realSeconds,
-          effective_elapsed_seconds: 0,
-          target_effective_seconds: t.realSeconds,
-          multiplier: 1,
-          percentage: 0,
-          tier: t.tier,
-          tier_name: null,
-          target_hours: t.hours,
-          started_at_ms: Date.now(),
-          username: 'preview_user',
-          error: null,
-        });
-      }
+      const t = resolvedStreamingTarget.value;
+      started = await invoke<BadgeLevelingProgress>('start_streaming_time_leveling', {
+        tier: t.tier,
+        targetHours: t.tier === null ? t.hours : null,
+      });
     }
+    levelingProgress.value = started;
+    addLog(
+      'info',
+      `Started Busy Game: ${preStartSummary.value.modeName} (${preStartSummary.value.targetText})`
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     actionError.value = msg;
@@ -975,23 +835,19 @@ async function handlePrimaryAction() {
 
 async function handleStopBusyGame() {
   actionError.value = null;
+  if (!isTauriEnvironment()) {
+    actionError.value = 'Busy Game requires the DC Quest desktop application.';
+    return;
+  }
   isSubmittingAction.value = true;
   try {
-    if (isTauriEnvironment()) {
-      const stopped = await invoke<BadgeLevelingProgress>('stop_badge_leveling');
-      levelingProgress.value = stopped;
-      addLog('info', 'Stopped Busy Game session');
-    } else {
-      stopPreviewSimulation();
-      levelingProgress.value = {
-        ...levelingProgress.value,
-        state: 'stopped',
-        is_active: false,
-      };
-    }
+    const stopped = await invoke<BadgeLevelingProgress>('stop_badge_leveling');
+    levelingProgress.value = stopped;
+    addLog('info', 'Stopped Busy Game session');
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     actionError.value = msg;
+    addLog('error', `Failed to stop Busy Game session: ${msg}`);
   } finally {
     isSubmittingAction.value = false;
   }
@@ -1069,7 +925,10 @@ onMounted(async () => {
       );
 
       unlistenHypesquad = await listen<HypeSquadStatus>('hypesquad_house_updated', (event) => {
-        hypesquadStatus.value = event.payload;
+        hypesquadStatus.value = {
+          ...event.payload,
+          username: event.payload.username ?? hypesquadStatus.value.username,
+        };
         if (event.payload.house !== 'none') {
           previewHypesquadHouse.value = event.payload.house;
         }
@@ -1081,7 +940,6 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  stopPreviewSimulation();
   if (unlistenBadgeProgress) {
     unlistenBadgeProgress();
     unlistenBadgeProgress = null;

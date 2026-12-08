@@ -10,7 +10,7 @@ const {
   resetSettings,
   hasDiscordToken,
   maskedTokenPreview,
-  loadDiscordToken,
+  refreshTokenStatus,
   saveDiscordToken,
 } = useGlobalState();
 
@@ -36,9 +36,11 @@ watch(
     if (open) {
       isTokenVisible.value = false;
       tokenFeedback.value = null;
-      tokenInput.value = await loadDiscordToken();
+      tokenInput.value = '';
+      await refreshTokenStatus();
     } else {
       isTokenVisible.value = false;
+      tokenInput.value = '';
     }
   },
   { immediate: true }
@@ -55,13 +57,23 @@ function setTimedFeedback(kind: 'saved' | 'cleared' | 'error', message: string) 
 }
 
 async function handleSaveToken() {
+  const trimmed = tokenInput.value.trim();
+  if (!trimmed) {
+    if (hasDiscordToken.value) {
+      setTimedFeedback('saved', 'Encrypted token is active on this device.');
+    } else {
+      setTimedFeedback('error', 'Paste your Discord User Token before saving.');
+    }
+    return;
+  }
+
   isSavingToken.value = true;
   try {
-    const status = await saveDiscordToken(tokenInput.value);
-    tokenInput.value = await loadDiscordToken();
+    const status = await saveDiscordToken(trimmed);
+    tokenInput.value = '';
     isTokenVisible.value = false;
     if (status.has_token) {
-      setTimedFeedback('saved', 'Token saved securely on this device.');
+      setTimedFeedback('saved', 'Token encrypted & saved on this device.');
     } else {
       setTimedFeedback('cleared', 'Stored token cleared.');
     }
@@ -74,8 +86,18 @@ async function handleSaveToken() {
 }
 
 async function handleClearToken() {
-  tokenInput.value = '';
-  await handleSaveToken();
+  isSavingToken.value = true;
+  try {
+    await saveDiscordToken('');
+    tokenInput.value = '';
+    isTokenVisible.value = false;
+    setTimedFeedback('cleared', 'Stored token cleared.');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    setTimedFeedback('error', `Failed to clear token: ${msg}`);
+  } finally {
+    isSavingToken.value = false;
+  }
 }
 
 interface SettingItem {
@@ -212,7 +234,11 @@ function toggleSetting(key: keyof AppSettings) {
                     autocomplete="off"
                     autocapitalize="off"
                     spellcheck="false"
-                    placeholder="Paste Discord User Token..."
+                    :placeholder="
+                      hasDiscordToken
+                        ? 'Encrypted token active — paste new token to replace...'
+                        : 'Paste Discord User Token...'
+                    "
                     class="w-full h-9.5 pl-3 pr-9 font-mono text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300/90 dark:border-slate-700 rounded-lg transition-colors focus:border-indigo-500 dark:focus:border-indigo-400"
                     @keydown.enter.prevent="handleSaveToken()"
                   />

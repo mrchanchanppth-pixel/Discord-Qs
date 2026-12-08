@@ -2,7 +2,7 @@
 use once_cell::sync::OnceCell;
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{path::BaseDirectory, AppHandle, Emitter, Listener, Manager};
 
@@ -25,17 +25,23 @@ fn get_discord_client() -> &'static Mutex<RpcSessionState> {
     DISCORD_CLIENT.get_or_init(|| Mutex::new(RpcSessionState::default()))
 }
 
-fn runner_resource_name() -> &'static str {
+fn runner_resource_candidates() -> &'static [&'static str] {
     #[cfg(target_os = "windows")]
-    let runner_name = "data/src-win.exe";
+    let candidates: &[&str] = &["data/src-win.exe", "resources/src-win.exe", "src-win.exe"];
 
     #[cfg(target_os = "linux")]
-    let runner_name = "data/src-linux";
+    let candidates: &[&str] = &["data/src-linux", "resources/src-linux", "src-linux"];
 
     #[cfg(target_os = "macos")]
-    let runner_name = "data/src-darwin";
+    let candidates: &[&str] = &[
+        "data/src-darwin",
+        "resources/src-darwin",
+        "data/src-macos",
+        "resources/src-macos",
+        "src-darwin",
+    ];
 
-    runner_name
+    candidates
 }
 
 fn is_app_bundle(executable_name: &str) -> bool {
@@ -49,21 +55,132 @@ fn bundle_binary_name(app_name: &str) -> String {
         .to_string()
 }
 
-fn game_folder_path(exe_dir: &Path, path: &str, app_id: &str) -> PathBuf {
-    let normalized_path = Path::new(path).to_string_lossy().to_string();
+/// Strips any parent-traversal (`..`), root, or drive prefix segments from a relative executable subpath.
+fn sanitize_relative_subpath(raw_path: &str) -> PathBuf {
+    let mut clean = PathBuf::new();
+    let normalized = raw_path.replace('\\', "/");
+    for part in Path::new(&normalized).components() {
+        if let Component::Normal(seg) = part {
+            let s = seg.to_string_lossy();
+            if !s.trim().is_empty() && s != "." && s != ".." {
+                clean.push(seg);
+            }
+        }
+    }
+    clean
+}
+
+/// Validates that an executable filename is a single safe basename and not a protected system or app binary.
+fn sanitize_executable_filename(raw_name: &str) -> Result<String, String> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty() {
+        return Err("Executable filename cannot be empty.".to_string());
+    }
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || trimmed.contains('\0')
+    {
+        return Err("Invalid executable filename: path separators are not permitted.".to_string());
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    const PROTECTED_PROCESS_NAMES: &[&str] = &[
+        "dc-quest.exe",
+        "dc quest.exe",
+        "discord-qs.exe",
+        "discord.exe",
+        "discordptb.exe",
+        "discordcanary.exe",
+        "explorer.exe",
+        "cmd.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "taskkill.exe",
+        "svchost.exe",
+        "csrss.exe",
+        "lsass.exe",
+        "winlogon.exe",
+        "services.exe",
+        "system",
+    ];
+    if PROTECTED_PROCESS_NAMES.contains(&lower.as_str()) {
+        return Err(format!(
+            "Refusing to target protected executable name '{}'.",
+            trimmed
+        ));
+    }
+
+    Ok(trimmed.to_string())
+}
+
+fn game_folder_path(games_base_dir: &Path, path: &str, app_id: &str) -> PathBuf {
+    let safe_subpath = sanitize_relative_subpath(path);
     let clean_app_id: String = app_id.trim().chars().filter(|c| c.is_ascii_digit()).collect();
 
-    exe_dir
-        .join("games")
-        .join(if clean_app_id.is_empty() { "0" } else { &clean_app_id })
-        .join(normalized_path)
+    let base = games_base_dir.join(if clean_app_id.is_empty() {
+        "0"
+    } else {
+        &clean_app_id
+    });
+
+    if safe_subpath.as_os_str().is_empty() {
+        base
+    } else {
+        base.join(safe_subpath)
+    }
+}
+
+fn resolve_games_base_dir(handle: &AppHandle) -> Result<PathBuf, String> {
+    if let Ok(exe_path) = env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let candidate = exe_dir.join("games");
+            if fs::create_dir_all(&candidate).is_ok() {
+                let probe = candidate.join(".write_probe");
+                if fs::write(&probe, b"").is_ok() {
+                    let _ = fs::remove_file(&probe);
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+
+    let app_data = handle
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Failed to resolve local app data directory: {}", e))?;
+    let fallback = app_data.join("games");
+    fs::create_dir_all(&fallback)
+        .map_err(|e| format!("Failed to create local games directory: {}", e))?;
+    Ok(fallback)
 }
 
 fn resolve_runner_template(handle: &AppHandle) -> Result<PathBuf, String> {
-    handle
-        .path()
-        .resolve(runner_resource_name(), BaseDirectory::Resource)
-        .map_err(|e| format!("Failed to resolve runner template: {}", e))
+    let candidates = runner_resource_candidates();
+
+    for rel in candidates {
+        if let Ok(resolved) = handle.path().resolve(rel, BaseDirectory::Resource) {
+            if resolved.is_file() {
+                return Ok(resolved);
+            }
+        }
+    }
+
+    if let Ok(exe_path) = env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            for rel in candidates {
+                let direct = exe_dir.join(rel);
+                if direct.is_file() {
+                    return Ok(direct);
+                }
+            }
+        }
+    }
+
+    Err(
+        "Quest runner template executable was not found in packaged resources. Run `pnpm sync:runner` (or reinstall DC Quest) and try again."
+            .to_string(),
+    )
 }
 
 fn make_macos_app_bundle(
@@ -141,11 +258,6 @@ fn stop_process_name(exec_name: &str) -> String {
     }
 }
 
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
-
 #[tauri::command(rename_all = "snake_case")]
 async fn create_fake_game(
     handle: tauri::AppHandle,
@@ -155,47 +267,33 @@ async fn create_fake_game(
     app_id: String,
     display_name: Option<String>,
 ) -> Result<String, String> {
-    // Must create in the same directory as the executable to avoid permission issues
-    // Get the executable directory to look for config file
-    let exe_path: std::path::PathBuf = env::current_exe().unwrap_or_default();
-    let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new(""));
+    let safe_exec_name = sanitize_executable_filename(executable_name)?;
+    let games_base_dir = resolve_games_base_dir(&handle)?;
+    let game_folder_path = game_folder_path(&games_base_dir, path, &app_id);
 
-    let game_folder_path = game_folder_path(exe_dir, path, &app_id);
-
-    println!("Game folder path: {:?}", game_folder_path);
-    println!(
-        "Game full path: {:?}",
-        game_folder_path.join(executable_name)
-    );
-
-    match fs::create_dir_all(&game_folder_path) {
-        Ok(_) => {
-            println!("Successfully created directory: {:?}", game_folder_path);
-        }
-        Err(e) => return Err(format!("Failed to create game folder: {}", e)),
-    };
+    fs::create_dir_all(&game_folder_path)
+        .map_err(|e| format!("Failed to create game folder: {}", e))?;
 
     let resource_path = resolve_runner_template(&handle)?;
-    println!("Creating dummy game executable from: {:?}", resource_path);
 
-    if is_app_bundle(executable_name) {
-        let app_bundle_path = game_folder_path.join(executable_name);
+    if is_app_bundle(&safe_exec_name) {
+        let app_bundle_path = game_folder_path.join(&safe_exec_name);
         let bundle_display_name = display_name
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| bundle_binary_name(executable_name));
+            .unwrap_or_else(|| bundle_binary_name(&safe_exec_name));
         let target_executable_path = make_macos_app_bundle(
             &app_bundle_path,
-            executable_name,
+            &safe_exec_name,
             &bundle_display_name,
             &resource_path,
         )?;
         return Ok(format!(
-            "Dummy app bundle created at: {:?}",
+            "Quest runner bundle created at: {:?}",
             target_executable_path
         ));
     }
 
-    let target_executable_path = game_folder_path.join(executable_name);
+    let target_executable_path = game_folder_path.join(&safe_exec_name);
     match fs::copy(&resource_path, &target_executable_path) {
         Ok(_) => {
             #[cfg(unix)]
@@ -210,11 +308,11 @@ async fn create_fake_game(
             }
 
             Ok(format!(
-                "Dummy executable copied to: {:?}",
+                "Quest runner executable ready at: {:?}",
                 target_executable_path
             ))
         }
-        Err(e) => Err(format!("Failed to copy dummy executable: {}", e)),
+        Err(e) => Err(format!("Failed to prepare Quest runner executable: {}", e)),
     }
 }
 
@@ -239,21 +337,21 @@ fn launch_macos_app_bundle(app_bundle_path: &Path, title: &str) -> Result<(), St
 
 #[tauri::command(rename_all = "snake_case")]
 async fn run_background_process(
+    handle: tauri::AppHandle,
     name: &str,
     path: &str,
     executable_name: &str,
     _path_len: Option<i64>,
     app_id: String,
 ) -> Result<String, String> {
-    let exe_path = env::current_exe().unwrap_or_default();
-    let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new(""));
+    let safe_exec_name = sanitize_executable_filename(executable_name)?;
+    let games_base_dir = resolve_games_base_dir(&handle)?;
+    let game_folder_path = game_folder_path(&games_base_dir, path, &app_id);
 
-    let game_folder_path = game_folder_path(exe_dir, path, &app_id);
-
-    if is_app_bundle(executable_name) {
+    if is_app_bundle(&safe_exec_name) {
         #[cfg(target_os = "macos")]
         {
-            let bundle_path = game_folder_path.join(executable_name);
+            let bundle_path = game_folder_path.join(&safe_exec_name);
             launch_macos_app_bundle(&bundle_path, name)?;
             return Ok("App bundle launched successfully".to_string());
         }
@@ -265,7 +363,13 @@ async fn run_background_process(
         }
     }
 
-    let executable_path = launch_executable_path(&game_folder_path, executable_name);
+    let executable_path = launch_executable_path(&game_folder_path, &safe_exec_name);
+    if !executable_path.is_file() {
+        return Err(format!(
+            "Quest runner executable was not found at {:?}. Click Play again to reinstall it.",
+            executable_path
+        ));
+    }
 
     let mut cmd = std::process::Command::new(&executable_path);
     cmd.args(["--title", name]).current_dir(game_folder_path);
@@ -285,7 +389,8 @@ async fn run_background_process(
 
 #[tauri::command(rename_all = "snake_case")]
 async fn stop_process(exec_name: String) -> Result<(), String> {
-    let process_name = stop_process_name(&exec_name);
+    let safe_exec_name = sanitize_executable_filename(&exec_name)?;
+    let process_name = stop_process_name(&safe_exec_name);
 
     #[cfg(target_os = "windows")]
     {
@@ -296,12 +401,13 @@ async fn stop_process(exec_name: String) -> Result<(), String> {
             .output()
             .map_err(|e| format!("Failed to execute taskkill: {}", e))?;
 
-        if output.status.success() {
+        // Exit code 128 on Windows taskkill indicates the process has already exited
+        if output.status.success() || output.status.code() == Some(128) {
             Ok(())
         } else {
             Err(format!(
                 "Failed to stop process: {}",
-                String::from_utf8_lossy(&output.stderr)
+                String::from_utf8_lossy(&output.stderr).trim()
             ))
         }
     }
@@ -486,7 +592,6 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            greet,
             create_fake_game,
             stop_process,
             connect_to_discord_rpc_3,
@@ -494,7 +599,6 @@ pub fn run() {
             fetch_gamelist_gh_mirror,
             fetch_gamelist_from_discord,
             ps5_gateway::save_discord_token,
-            ps5_gateway::get_discord_token,
             ps5_gateway::get_discord_token_status,
             ps5_gateway::start_ps5_spoof,
             ps5_gateway::stop_ps5_spoof,
@@ -510,4 +614,33 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sanitize_subpath_and_executable_filename() {
+        let base = Path::new("C:/DCQuest/games");
+        let folder = game_folder_path(base, "../../Windows/System32/bin/win64", "356875221078245376");
+        assert_eq!(
+            folder,
+            base.join("356875221078245376")
+                .join("Windows")
+                .join("System32")
+                .join("bin")
+                .join("win64")
+        );
+
+        assert_eq!(
+            sanitize_executable_filename("overwatch.exe").unwrap(),
+            "overwatch.exe"
+        );
+        assert!(sanitize_executable_filename("").is_err());
+        assert!(sanitize_executable_filename("../evil.exe").is_err());
+        assert!(sanitize_executable_filename("bin\\evil.exe").is_err());
+        assert!(sanitize_executable_filename("DC-Quest.exe").is_err());
+        assert!(sanitize_executable_filename("Discord.exe").is_err());
+    }
 }

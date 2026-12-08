@@ -1,7 +1,7 @@
 import type { TokenStatus } from '@/types/types'
 import { invoke } from '@tauri-apps/api/core'
 import { createGlobalState, useStorage } from '@vueuse/core'
-import { computed, type ComputedRef, type Ref, type ShallowRef, shallowRef, triggerRef, watch } from 'vue'
+import { type Ref, type ShallowRef, shallowRef, triggerRef, watch } from 'vue'
 
 export const Pages = {
   HOME: 'home',
@@ -28,10 +28,7 @@ export interface AppSettings {
 
 export interface UseGlobalStateReturn {
   page: ShallowRef<Pages>
-  count: ShallowRef<number>
-  doubleCount: ComputedRef<number>
   setPage: (newPage: Pages) => void
-  increment: () => void
   logs: ShallowRef<AppLogObject[]>
   addLog: {
     (type: 'info' | 'error' | 'warning' | 'debug', newLog: string): void
@@ -46,21 +43,19 @@ export interface UseGlobalStateReturn {
   hasDiscordToken: ShallowRef<boolean>
   maskedTokenPreview: ShallowRef<string>
   refreshTokenStatus: () => Promise<void>
-  loadDiscordToken: () => Promise<string>
   saveDiscordToken: (token: string) => Promise<TokenStatus>
 }
 
-const FALLBACK_TOKEN_KEY = 'dqc-discord-token-v1'
+const LEGACY_BROWSER_TOKEN_KEY = 'dqc-discord-token-v1'
+const DISCORD_TOKEN_LOG_PATTERN =
+  /\b(?:mfa\.[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{18,}\.[A-Za-z0-9_-]{4,12}\.[A-Za-z0-9_-]{20,})\b/g
 
 function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
-function maskClientSideToken(raw: string): string {
-  const clean = raw.trim().replace(/^["']+|["']+$/g, '').trim()
-  if (!clean) return ''
-  if (clean.length <= 10) return '••••••••'
-  return `${clean.slice(0, 4)}••••••••${clean.slice(-4)}`
+export function redactSensitiveTokens(text: string): string {
+  return text.replace(DISCORD_TOKEN_LOG_PATTERN, '[REDACTED_TOKEN]')
 }
 
 export function createDefaultSettings(): AppSettings {
@@ -76,10 +71,18 @@ export function createDefaultSettings(): AppSettings {
 export const useGlobalState = createGlobalState(() => {
   const page = shallowRef<Pages>(Pages.HOME)
   const logs = shallowRef<AppLogObject[]>([])
-  const count = shallowRef(0)
   const isSettingsOpen = shallowRef(false)
   const hasDiscordToken = shallowRef(false)
   const maskedTokenPreview = shallowRef('')
+
+  // Purge any legacy browser-stored token on startup; tokens live exclusively in Rust's encrypted vault
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(LEGACY_BROWSER_TOKEN_KEY)
+    } catch {
+      // Ignore restricted storage contexts
+    }
+  }
 
   const settings = useStorage<AppSettings>(
     'dqc-settings-v1',
@@ -108,12 +111,6 @@ export const useGlobalState = createGlobalState(() => {
     }
   )
 
-  const doubleCount = computed(() => count.value * 2)
-
-  function increment() {
-    count.value++
-  }
-
   function setPage(newPage: Pages) {
     page.value = newPage
   }
@@ -131,57 +128,27 @@ export const useGlobalState = createGlobalState(() => {
   }
 
   async function refreshTokenStatus() {
-    if (isTauriEnvironment()) {
-      try {
-        const status = await invoke<TokenStatus>('get_discord_token_status')
-        hasDiscordToken.value = status.has_token
-        maskedTokenPreview.value = status.masked_preview
-        return
-      } catch {
-        // Fallback below if command unavailable
-      }
+    if (!isTauriEnvironment()) {
+      hasDiscordToken.value = false
+      maskedTokenPreview.value = ''
+      return
     }
-    if (typeof localStorage !== 'undefined') {
-      const stored = localStorage.getItem(FALLBACK_TOKEN_KEY) || ''
-      hasDiscordToken.value = stored.trim().length > 0
-      maskedTokenPreview.value = maskClientSideToken(stored)
+    try {
+      const status = await invoke<TokenStatus>('get_discord_token_status')
+      hasDiscordToken.value = status.has_token
+      maskedTokenPreview.value = status.masked_preview
+    } catch {
+      hasDiscordToken.value = false
+      maskedTokenPreview.value = ''
     }
-  }
-
-  async function loadDiscordToken(): Promise<string> {
-    if (isTauriEnvironment()) {
-      try {
-        return await invoke<string>('get_discord_token')
-      } catch {
-        return ''
-      }
-    }
-    if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem(FALLBACK_TOKEN_KEY) || ''
-    }
-    return ''
   }
 
   async function saveDiscordToken(token: string): Promise<TokenStatus> {
+    if (!isTauriEnvironment()) {
+      throw new Error('Encrypted token storage requires the DC Quest desktop application.')
+    }
     const clean = token.trim().replace(/^["']+|["']+$/g, '').trim()
-    if (isTauriEnvironment()) {
-      const status = await invoke<TokenStatus>('save_discord_token', { token: clean })
-      hasDiscordToken.value = status.has_token
-      maskedTokenPreview.value = status.masked_preview
-      return status
-    }
-
-    if (typeof localStorage !== 'undefined') {
-      if (clean) {
-        localStorage.setItem(FALLBACK_TOKEN_KEY, clean)
-      } else {
-        localStorage.removeItem(FALLBACK_TOKEN_KEY)
-      }
-    }
-    const status: TokenStatus = {
-      has_token: clean.length > 0,
-      masked_preview: maskClientSideToken(clean),
-    }
+    const status = await invoke<TokenStatus>('save_discord_token', { token: clean })
     hasDiscordToken.value = status.has_token
     maskedTokenPreview.value = status.masked_preview
     return status
@@ -194,7 +161,7 @@ export const useGlobalState = createGlobalState(() => {
       newLog = type
       type = 'info'
     }
-    const formattedLog = `${newLog}`
+    const formattedLog = redactSensitiveTokens(`${newLog}`)
     logs.value.push({
       type: type as 'info' | 'error' | 'warning' | 'debug',
       message: formattedLog,
@@ -209,10 +176,7 @@ export const useGlobalState = createGlobalState(() => {
 
   return {
     page,
-    count,
-    doubleCount,
     setPage,
-    increment,
     logs,
     addLog,
     clearLogs,
@@ -224,7 +188,6 @@ export const useGlobalState = createGlobalState(() => {
     hasDiscordToken,
     maskedTokenPreview,
     refreshTokenStatus,
-    loadDiscordToken,
     saveDiscordToken,
   } as UseGlobalStateReturn
 })
